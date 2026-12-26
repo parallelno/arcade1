@@ -13,7 +13,7 @@
 
 ## Editing workflow
 
-Use Python 3.12 with `python -m pip install numpy pillow PySide6 msgpack` if the packages are missing. Run the editor targets from the project folder so Make prepares the native graphics. After editing, save with **Ctrl+S**, rebuild with `.\make.cmd` and launch with `.\make.cmd run`. Restart the emulator to pick up the new disk.
+Follow the [Windows quick start](../README.md#quick-start-on-windows) to install the local Python environment and provide the reference recording. Run the editor targets from the project root so Make prepares the native graphics. After editing, save with **Ctrl+S**, rebuild with `.\make.cmd` and launch with `.\make.cmd run`. Restart the emulator to pick up the new disk.
 
 The editors validate and atomically replace their own JSON file. They refuse to overwrite external changes. Reopen to reload. Back up the JSON before experimenting; closing with **Discard** only drops unsaved changes. [The exporter](../scripts/project.py) validates both files again during the build. Do not edit generated headers or tables in the build directory.
 

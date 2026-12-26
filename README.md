@@ -4,9 +4,11 @@ A playable 26-room stage demo built from the supplied map, sprite sheets and gam
 
 ## Quick start on Windows
 
-Run these commands from this folder in the prepared v6clang checkout:
+On Windows x64, run these commands from the Arcade1 repository root:
 
 ```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-dev.ps1
+# Supply the reference recording described below before building.
 .\make.cmd                 # build\arcade.fdd
 .\make.cmd run             # build and launch Devector
 .\make.cmd test            # boot and play through the stage in v6emul
@@ -15,7 +17,17 @@ Run these commands from this folder in the prepared v6clang checkout:
 .\make.cmd test-editors    # run offscreen Qt checks
 ```
 
-GNU Make on PATH can replace `.\make.cmd`. See [Windows build](design/plan.md#windows-build) for the compiler, assembler, disk tools, v6gel, FFmpeg and emulator prerequisites. Python dependencies are NumPy and Pillow for assets, msgpack for emulator tests, and PySide6 for the editors. Qt is not required to build the disk.
+Setup needs internet access and the Windows-provided `curl.exe`, `tar.exe`, and PowerShell. It installs the pinned tools under `tools\local`, CPython under `.venv\python`, and Python packages into `.venv\env`. It does not need admin privileges, a system Python installation, or a separate v6clang checkout. Rerun setup to check or restore dependencies.
+
+### Required local recording
+
+Copy your original `The Quest for Identity - gameplay.mp4` into `ref\`. This 217 MiB input is not distributed with the repository or downloaded by setup. The asset generator samples exact frames, so a different recording is not interchangeable. The original's SHA-256 is `1B7C369C0B53BEB2CE63B4CA611290C3BBE3A6AC80A35E4085E765360F21F70A`:
+
+```powershell
+Get-FileHash -LiteralPath '.\ref\The Quest for Identity - gameplay.mp4'
+```
+
+The rest of the build inputs are tracked. A successful build writes the disk, ROM, and linker map to `build\`. Run both `.\make.cmd test` and `.\make.cmd test-editors` to validate the disk and editor workflow. See [Windows build](design/plan.md#windows-build) for details.
 
 ## First moves
 

@@ -75,10 +75,10 @@ until any incoming shot has passed. Down + direction without Tab rolls.
 | A4, A5, B5 | Climb twice in B4 and exit left. Use the upper lock, drop, shoot and use the card lock. Go down from the lower-left exit. Drop to the A5 sensor and use the stone to trigger the gun. Descend and continue right past the acid. |
 | C5, D5 | Climb in B5 and enter C5. Exchange the credits with the old man. Walk into the pit with the belt to finish. For the optional D5 generator, jump right from the lip instead, then return left. |
 
-[screens.json](../screens.json) defines room spans, exits, encounters and
-interaction points. [animation.json](../animation.json) defines motion and
+[screens.json](../src/screens.json) defines room spans, exits, encounters and
+interaction points. [animation.json](../src/animation.json) defines motion and
 sprite assignments. The [Qt editors](../docs/README.md) edit these inputs;
-[stage.h](../stage.h) handles inventory, interactions and checkpoints.
+[stage.h](../src/stage.h) handles inventory, interactions and checkpoints.
 The A3 save is in memory only. After
 death it restores inventory, puzzle flags and kills; before saving, the
 current room retries. Finishing clears progress and reopens B1.
@@ -92,7 +92,7 @@ The original music approximation remains limited to the Holocube.
 
 ## Asset and playback plan
 
-1. [assets.py](../assets.py) slices 256 x 224 rooms from the Titan Jungle
+1. [assets.py](../src/assets.py) slices 256 x 224 rooms from the Titan Jungle
    sheet, scales to 256 x 256 and encodes four planes using a 16-color
    Vector palette. Walking, crouching, shooting and rolling use masked
    character cells. Stunbots and explosions use the Small Robot sheet.
@@ -119,7 +119,7 @@ The original music approximation remains limited to the Holocube.
    and palette at $8000. Restore old rectangles before drawing any
    actors. At the video interrupt copy old and new 24 x 44 rectangles
    from bank 1 to VRAM. Keep the last stack word in BC for IRQ recovery.
-5. [test.py](../test.py) boots the FDD through the v6emul CLI with
+5. [test.py](../src/test.py) boots the FDD through the v6emul CLI with
    Devector firmware, drives the keyboard, compares RAM banks, message
    pages and decoded AY registers, and exercises retry and replay. It also
    uses `--keystrokes` (v6emul 4feecaa) to verify the lower-right landing
@@ -130,16 +130,17 @@ The original music approximation remains limited to the Holocube.
 
 ## Windows build
 
-From `temp\arcade`, run `make`, `make test`, or `make run`. If GNU Make
-is not on PATH use `.\make.cmd` with the same arguments. Output:
-`build\arcade.fdd`. Requires the repository's LLVM build, v6asm and
-v6fdd release binaries, Python with NumPy and Pillow, FFmpeg on PATH,
-`tools\v6gel` (82e2040), `tools\zx0\salvador.exe` (1.4.2), and
-`tools\Devector\devector` (v9.6.5). Tests also use msgpack and v6emul.
-To rebuild v6fdd from the repository root in PowerShell:
+Follow the [Windows quick start](../README.md#quick-start-on-windows) to set up
+the tools and supply the local recording. [setup-dev.ps1](../scripts/setup-dev.ps1)
+is the source of truth for tool versions and archive checksums. It builds
+v6asm and v6fdd from a pinned revision to get v6fdd's stock-firmware `--boot`
+support; Python packages are pinned in [requirements-dev.txt](../scripts/requirements-dev.txt).
 
-    $env:RUSTFLAGS='-C link-self-contained=yes'
-    tools\dev.cmd cargo build --locked --release --manifest-path tools\v6asm\Cargo.toml -p v6fdd
+Use `.\make.cmd` to build `build\arcade.fdd`, or `.\make.cmd -B` to regenerate
+all build outputs. The build checks that `__bss_end` is below `$7C00` to
+leave room for the stack. `.\make.cmd test` runs the stock-firmware boot and
+game walkthrough in v6emul; `.\make.cmd test-editors` runs Qt offscreen and
+does not open a window. `.\make.cmd run` opens Devector for manual play.
 
 For manual stock firmware boot hold F1+F2 during F11, then release
 and press F12 after loading.

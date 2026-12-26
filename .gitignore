@@ -1,6 +1,8 @@
 build/
 temp/
 tools/
+.venv/
+__pycache__/
 
 *.log
 *.tmp

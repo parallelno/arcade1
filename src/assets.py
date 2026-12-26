@@ -8,11 +8,15 @@ from tempfile import TemporaryDirectory
 import numpy as np
 from PIL import Image
 
-OUT = Path("build")
-VIDEO = Path(r"ref\gameplay01.mp4")
-GAMEPLAY = Path(r"ref\The Quest for Identity - gameplay.mp4")
-MOTION = Path(r"ref\The Quest for Identity - jump and fall.mp4")
-ZX0 = Path(r"..\..\tools\zx0\salvador.exe")
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "build"
+REF = ROOT / "ref"
+TOOLS = ROOT / "tools" / "local"
+VIDEO = REF / "gameplay01.mp4"
+GAMEPLAY = REF / "The Quest for Identity - gameplay.mp4"
+MOTION = REF / "The Quest for Identity - jump and fall.mp4"
+ZX0 = TOOLS / "zx0" / "salvador.exe"
+FFMPEG = TOOLS / "ffmpeg" / "ffmpeg.exe"
 PALETTE = np.array([
     (0, 0, 0), (0, 1, 0), (1, 2, 0), (2, 3, 0),
     (3, 4, 1), (5, 5, 1), (6, 6, 2), (7, 7, 3),
@@ -24,7 +28,7 @@ RGB = PALETTE * 255 // [7, 7, 3]
 
 def extract(second, *args, video=VIDEO):
     return subprocess.check_output([
-        "ffmpeg", "-v", "error", "-ss", str(second), "-i", video, *args, "-"
+        FFMPEG, "-v", "error", "-ss", str(second), "-i", video, *args, "-"
     ])
 
 
@@ -81,7 +85,7 @@ def sprite(image, mirrored=True):
 
 
 def sheet(name):
-    with Image.open(Path("ref") / f"The Quest for Identity - {name}.png") as source:
+    with Image.open(REF / f"The Quest for Identity - {name}.png") as source:
         return np.array(source.convert("RGB"))
 
 

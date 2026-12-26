@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "src"
 BUILD = ROOT / "build"
 STAGES = "A1 D1 A2 C2 D2 E2 F2 A3 B3 C3 D3 E3 F3 A4 B4 C4 D4 E4 F4 A5 B5 C5 D5 B2".split()
 SPECIAL = ["OPENING", "LEDGE", "BRIDGE", "ARENA"]
@@ -165,7 +166,7 @@ def screen_headers(data):
 
 
 def load(name):
-    return json.loads((ROOT / f"{name}.json").read_text(encoding="utf-8"))
+    return json.loads((SOURCE / f"{name}.json").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

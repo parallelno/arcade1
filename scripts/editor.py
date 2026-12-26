@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QMessageBox, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from project import BUILD, ROOT, load
+from project import BUILD, SOURCE, load
 
 
 def image(indices, alpha=None):
@@ -71,7 +71,7 @@ class Editor(QMainWindow):
         self.validator = validator
         self.data = load(name)
         validator(self.data)
-        self.path = ROOT / (name + ".json")
+        self.path = SOURCE / (name + ".json")
         self.original = self.path.read_bytes()
         self.setWindowTitle(title + " [*]  |  Titan Jungle")
         self.resize(1110, 740)

@@ -1,6 +1,6 @@
 # Animation editor
 
-From the project folder run `.\make.cmd anim-editor`. With assets already built, `python scripts\anim_editor.py` also works. See [setup and saving](README.md#editing-workflow).
+From the project root run `.\make.cmd anim-editor`. With assets already built, `.\.venv\env\Scripts\python.exe -B scripts\anim_editor.py` also works. See [setup and saving](README.md#editing-workflow).
 
 ## Preview a clip
 
@@ -24,4 +24,4 @@ One display tick is about 20 ms. A game update can span multiple ticks. The view
 
 **Sprite pairs** selects native artwork, not a new drawing. An even slot and its four-pixel-shifted partner are replaced together. Assignments apply globally to the displayed source slot, including other clips that use it. Opposite-facing records are separate, not automatically mirrored. Select the original number to clear a replacement.
 
-For example, select **Runner > Walk**, change **Walk step ticks** from 8 to 16, save and rebuild. Walking should slow down; sprinting should not. Restore 8 and rebuild before checking the reference route. Settings live in [animation.json](../animation.json).
+For example, select **Runner > Walk**, change **Walk step ticks** from 8 to 16, save and rebuild. Walking should slow down; sprinting should not. Restore 8 and rebuild before checking the reference route. Settings live in [animation.json](../src/animation.json).

@@ -1,11 +1,11 @@
 .global main, load_scene, wait_frame, restore, blit, draw_actor
 .global shot_sound, hit_sound, blast_sound, step_sound, start_message, end_message
 .global caption, read_extra
-.include "../../tools/v6gel/engine/common/v6_consts.asm"
-.include "../../tools/v6gel/engine/common/v6_macros.asm"
-.include "../../tools/v6gel/engine/controls/v6_controls_consts.asm"
-.include "../../tools/v6gel/engine/os/v6_fdd_macros.asm"
-.include "../../tools/v6gel/engine/sound/v6_gc_consts.asm"
+.include "common/v6_consts.asm"
+.include "common/v6_macros.asm"
+.include "controls/v6_controls_consts.asm"
+.include "os/v6_fdd_macros.asm"
+.include "sound/v6_gc_consts.asm"
 
 BRIDGE_LEN .filesize "build/BRIDGE.BIN"
 LEDGE_LEN .filesize "build/LEDGE.BIN"

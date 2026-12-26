@@ -10,8 +10,10 @@ from pathlib import Path
 import msgpack
 from PIL import Image
 
-BUILD = Path("build")
-EMULATOR = r"..\..\tools\v6emul\build\app\v6emul.exe"
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / "build"
+TOOLS = ROOT / "tools" / "local"
+EMULATOR = TOOLS / "v6emul" / "v6emul.exe"
 symbols = {name: int(addr, 16) for addr, name in re.findall(
     r"^\s*([0-9a-f]+)\s+\w+\s+\w+\s+\d+\s+(\w+)\s*$",
     (BUILD / "arcade.map").read_text(), re.M)}
@@ -712,8 +714,8 @@ with socket.socket() as reservation:
     port = reservation.getsockname()[1]
 with subprocess.Popen([
     EMULATOR, "--serve", "--tcp-port", str(port),
-    "--boot-rom", r"..\..\tools\Devector\devector\boot\boots.bin",
-    "--fdd", r"build\arcade.fdd", "--frame-mode", "borderless"
+    "--boot-rom", TOOLS / "devector" / "boot" / "boots.bin",
+    "--fdd", BUILD / "arcade.fdd", "--frame-mode", "borderless"
 ]) as emulator:
     try:
         for attempt in range(50):

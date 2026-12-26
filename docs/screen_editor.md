@@ -1,6 +1,6 @@
 # Screen editor
 
-Run `.\make.cmd screen-editor` from the project folder, or `python scripts\screen_editor.py` after building assets. See [setup and saving](README.md#editing-workflow). The editor writes [screens.json](../screens.json), not the background images.
+Run `.\make.cmd screen-editor` from the project root, or `.\.venv\env\Scripts\python.exe -B scripts\screen_editor.py` after building assets. See [setup and saving](README.md#editing-workflow). The editor writes [screens.json](../src/screens.json), not the background images.
 
 ## Navigate and place elements
 
@@ -32,4 +32,4 @@ Labels accept 1 to 28 uppercase letters, digits or spaces. The action, not the l
 
 Inventory flags are shared: collecting a stone can hide other stone points. Some points depend on earlier actions, such as rescuing the injured character before the ID card appears. If several active points overlap, the last matching one wins. C3 reserves its icon slots for the bridge; F3, B3, C4, B5 and D4 allow one quest icon each; other regular rooms allow two.
 
-The map shows configured elements together, not live quest state. [Stage logic](../stage.h) still defines prerequisites, conditional barriers, special transfers and checkpoint restoration. Validation checks data limits, not reachability. Save, rebuild and test both directions of changed routes using the [walkthrough](../design/plan.md#beyond-c1).
+The map shows configured elements together, not live quest state. [Stage logic](../src/stage.h) still defines prerequisites, conditional barriers, special transfers and checkpoint restoration. Validation checks data limits, not reachability. Save, rebuild and test both directions of changed routes using the [walkthrough](../design/plan.md#beyond-c1).
