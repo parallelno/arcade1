@@ -51,7 +51,11 @@ describes a gun roll from crouched fire into an adjacent room. The Vector
 adaptation advances four pixels per roll pose, retains the phase through
 horizontal loading, and cancels the roll on losing floor support.
 The B1 and C5 moving jumps retain enough horizontal travel to clear the
-gaps. Timing is quantized to rendered updates and four-pixel horizontal steps.
+gaps. The IRQ handler records both keyboard scans at 50 Hz. Gameplay consumes
+pending samples before composing the latest state; room loads and scripted
+sequences reset the clock. Walk and sprint show two-pixel half-steps while
+collision anchors remain four-pixel aligned. Jump curves are interpolated
+at build time for each tick. Combat timers advance every three ticks.
 
 ## Beyond C1
 
@@ -112,13 +116,16 @@ The original music approximation remains limited to the Holocube.
    native loader. Blank the palette and stage compressed rooms in VRAM;
    `dzx0_rd` decodes into the clean bank. Small dialogue pages use a
    separate 2 KiB buffer and `dzx0` to keep AY interrupts running.
-   RAM disk 1: bank 0 holds effects at $0400 and clean image at $8000;
-   bank 1 holds world objects at $0400 and the working image at $8000;
-   bank 2 holds running and falling poses at $0400, AY player and stream at $8000
-   plus rolls and pickup at $A000; bank 3 holds actions at $0400 and poses
-   and palette at $8000. Restore old rectangles before drawing any
-   actors. At the video interrupt copy old and new 24 x 44 rectangles
-   from bank 1 to VRAM. Keep the last stack word in BC for IRQ recovery.
+   [pack.py](../src/pack.py) keeps the original editor sheets off the floppy.
+   It crops the sprites, adds walk/run shifts 2 and 6, and packs column
+   streams into six files on one RAM disk. ACT0 uses bank 3 at $8000,
+   ACT1 uses bank 2 at $A000, and ACT2-5 use banks 0-3 at $0400. Bank 2
+   retains AY playback at $8000. Staged loads stop before $E000, leaving
+   the last video plane visible for the seven-step music and sprite bar.
+   [compose.asm](../src/compose.asm) restores changed rectangles from bank 0
+   into bank 1, redraws affected layers in order and merges overlapping
+   old/new blits. Presentation does not wait for another interrupt. Stack
+   reads keep the last word in BC for IRQ recovery.
 5. [test.py](../src/test.py) boots the FDD through the v6emul CLI with
    Devector firmware, drives the keyboard, compares RAM banks, message
    pages and decoded AY registers, and exercises retry and replay. It also

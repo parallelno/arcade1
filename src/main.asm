@@ -1,4 +1,4 @@
-.global main, load_scene, wait_frame, restore, blit, draw_actor
+.global main, load_scene, wait_frame, compose, sprite_bottom, old_frames
 .global shot_sound, hit_sound, blast_sound, step_sound, start_message, end_message
 .global caption, read_extra
 .include "common/v6_consts.asm"
@@ -18,68 +18,125 @@ CONRAD_LEN .filesize "build/CONRAD.BIN"
 TIME_LEN .filesize "build/TIME.BIN"
 IAN_LEN .filesize "build/IAN.BIN"
 WATCH_LEN .filesize "build/WATCH.BIN"
-POSES_LEN .filesize "build/POSES.BIN"
-ACTIONS_LEN .filesize "build/ACTIONS.BIN"
-EFFECTS_LEN .filesize "build/EFFECTS.BIN"
 MUSIC_LEN .filesize "build/MUSIC.BIN"
-ROLL_LEN .filesize "build/ROLL.BIN"
-WORLD_LEN .filesize "build/WORLD.BIN"
-RUN_LEN .filesize "build/RUN.BIN"
+ACT0_LEN .filesize "build/ACT0.BIN"
+ACT1_LEN .filesize "build/ACT1.BIN"
+ACT2_LEN .filesize "build/ACT2.BIN"
+ACT3_LEN .filesize "build/ACT3.BIN"
+ACT4_LEN .filesize "build/ACT4.BIN"
+ACT5_LEN .filesize "build/ACT5.BIN"
 scene_buffer = 0x8000
 WORK = RAM_DISK_M_BACKBUFF | RAM_DISK_M_8F
 
-.if MUSIC_LEN + 0x8ee0 > 0xa000 || ROLL_LEN > 0x6000 || EFFECTS_LEN > 0x7c00
-    .error "music or effects exceed their RAM-disk windows"
-.endif
-.if ACTIONS_LEN > 0x7c00 || POSES_LEN > 0x8000 || WORLD_LEN > 0x7c00 || RUN_LEN > 0x7c00
-    .error "sprite sheets exceed RAM-disk windows"
+.if MUSIC_LEN + 0x8ee0 > 0xa000
+    .error "music exceeds its RAM-disk window"
 .endif
 
 main:
             lxi sp, 0x7e00
-            ; Keep the zeroed startup palette while VRAM stages the action sheet.
+            ; Only plane 0 is visible while the other three stage sprite files.
+            lxi h, 0xe000
+            xra a
+clear_bar:
+            mov m, a
+            inx h
+            cmp h
+            jnz clear_bar
+            lxi h, v6_palette
+            mvi b, 8
+bar_palette:
+            mvi m, 0
+            inx h
+            mvi m, 255
+            inx h
+            dcr b
+            jnz bar_palette
+            mvi h, 0xe8
+            mvi b, 16
+bar_outline:
+            mvi l, 123
+            mvi m, 255
+            mvi l, 132
+            mvi m, 255
+            inr h
+            dcr b
+            jnz bar_outline
+            mvi h, 0xe8
+            mvi a, 1
+            call bar_column
+            mvi h, 0xf7
+            mvi a, 128
+            call bar_column
             mvi a, PALETTE_UPD_REQ_YES
             sta v6_palette_update_request
             hlt
             call v6_sfx_player_init
-            lxi h, music_load
-            call fdd_load
-            jc disk_error
             lxi h, sheets
-            mvi e, 3
-            call fdd_load_files
-            jc disk_error
-            ; The lower half of bank 3 is accessible only through SP.
-            lxi d, SCR_BUFF0_ADDR
-            lxi h, 0x0400 + ACTIONS_LEN
-            lxi b, ACTIONS_LEN
-            mvi a, RAM_DISK_S3
-            call mem_copy_to_ram_disk
-            lxi h, effects_load
+            mvi d, 0xe9
+load_resource:
+            push d
+            push h
             call fdd_load
             jc disk_error
+            pop h
+            lxi b, 7
+            dad b
+            mov a, m
+            inx h
+            ora a
+            jz resource_done
+            ; Lower half-banks are accessible only through SP.
+            mov c, m
+            inx h
+            mov b, m
+            inx h
+            push h
+            lxi h, 0x0400
+            dad b
             lxi d, SCR_BUFF0_ADDR
-            lxi h, 0x0400 + EFFECTS_LEN
-            lxi b, EFFECTS_LEN
-            mvi a, RAM_DISK_S_BACKBUFF2
             call mem_copy_to_ram_disk
-            lxi h, world_load
-            call fdd_load
-            jc disk_error
-            lxi d, SCR_BUFF0_ADDR
-            lxi h, 0x0400 + WORLD_LEN
-            lxi b, WORLD_LEN
-            mvi a, RAM_DISK_S_BACKBUFF
-            call mem_copy_to_ram_disk
-            lxi h, run_load
-            call fdd_load
-            jc disk_error
-            lxi d, SCR_BUFF0_ADDR
-            lxi h, 0x0400 + RUN_LEN
-            lxi b, RUN_LEN
-            mvi a, RAM_DISK_S2
-            call mem_copy_to_ram_disk
+            pop h
+resource_done:
+            pop d
+            push h
+            mov h, d
+            mvi a, 255
+            call bar_column
+            call bar_column
+            mov d, h
+            pop h
+            mov a, d
+            cpi 0xf7
+            jnz load_resource
+            lxi h, sample_controls
+            shld controls_check_func_ptr
             jmp play
+bar_column:
+            mvi l, 124
+            .loop 8
+                mov m, a
+                inr l
+            .endloop
+            inr h
+            ret
+
+; The engine increments its IRQ clock immediately after this hook.
+sample_controls:
+            call controls_keys_check
+            lda game_updates_required
+            mov e, a
+            mvi d, 0
+            lxi h, input_history
+            dad d
+            lda v6_action_code
+            mov m, a
+            push d
+            call read_extra
+            pop d
+            lxi h, extra_history
+            dad d
+            mov m, a
+            ret
 
 start_message:
             CALL_RAM_DISK_FUNC(v6_gc_init_song, RAM_DISK_MUSIC, true)
@@ -143,11 +200,11 @@ present_room:
             cpi 5
             jnc message_palette
 game_palette:
-            lxi h, 0x8000 + POSES_LEN - 16
-            mvi a, RAM_DISK_S3
-            jmp copy_palette_request_update
+            lxi h, game_colors
+            jmp set_colors
 message_palette:
             lxi h, greens
+set_colors:
             lxi d, v6_palette
             lxi b, 16
             call mem_copy
@@ -234,16 +291,10 @@ read_extra:
 ; Restore from the composited image when the previous prompt changes.
 caption:
             push h
-            lxi h, 0x80d4
-erase_label:
-            push h
+            lxi h, 0x1e08
+            call set_size
+            lxi h, 0x80ea
             call blit
-            pop h
-            mov a, h
-            adi 3
-            mov h, a
-            cpi 0x9e
-            jc erase_label
             pop d
             mvi c, 0x82
 letter:
@@ -289,20 +340,45 @@ letter_row:
             pop d
             inr c
             jmp letter
+.include "src/compose.asm"
+.include "build/sprites.asm"
 restore:
             mvi a, RAM_DISK_S_BACKBUFF2 | WORK
             jmp copy_rect
 blit:
             mvi a, RAM_DISK_S_BACKBUFF
 
-; Four-plane variant of v6gel's stack blit for 24 x 44 rectangles.
 ; HL = byte column and bottom scanline, A = source stack + destination bank.
 copy_rect:
-            di
             xchg
+            sta copy_bank + 1
+            ; Five instructions per pair, up to two overlapping 44-row poses.
+            lda rows
+            sta row_reset + 1
+            rrc
+            mov b, a
+            add a
+            add a
+            add b
+            cma
+            inr a
+            mov c, a
+            mvi b, 255
+            lxi h, copy_end + 5
+            dad b
+            shld copy_tail + 1
+            lda columns
+            sta restore_plane + 1
+            mov b, a
+            mvi a, 32
+            sub b
+            sta plane_step + 1
             lxi h, 0
             dad sp
             shld restore_stack + 1
+copy_bank:
+            mvi a, 0
+            di
             RAM_DISK_ON_BANK()
             xchg
             mvi d, 4
@@ -314,88 +390,65 @@ restore_column:
             di
             sphl
             ei
-            .loop 22
+            pop b
+            mov m, c
+            inr l
+            mov m, b
+            inr l
+copy_tail:
+            jmp 0
+            .loop 43
                 pop b
                 mov m, c
                 inr l
                 mov m, b
                 inr l
             .endloop
+copy_end:
             mov a, l
-            sui 44
+row_reset:
+            sui 0
             mov l, a
             inr h
             dcr e
             jnz restore_column
             mov a, h
-            adi 29
+plane_step:
+            adi 0
             mov h, a
             dcr d
             jnz restore_plane
             jmp finish_blit
 
+; A = packed frame, DE = destination. BC must remain the last POP word.
 draw_actor:
-            xchg
-            lda sprite_index
-            cpi 142
-            jc world_sheet
-            sui 142
-            mvi b, 0x04
-            mvi c, RAM_DISK_S2 | WORK
-            jmp address
-world_sheet:
-            cpi 112
-            jc roll_sheet
-            sui 112
-            mvi b, 0x04
-            mvi c, RAM_DISK_S_BACKBUFF | WORK
-            jmp address
-roll_sheet:
-            cpi 90
-            jc base_sheet
-            sui 90
-            mvi b, 0xa0
-            mvi c, RAM_DISK_S2 | WORK
-            jmp address
-base_sheet:
-            mvi b, 0x80
-            mvi c, RAM_DISK_S3 | WORK
-            cpi 86
-            jc regular_pose
-            ; The two right-facing gap poses use spare space after each sheet.
-            sui 58
-            cpi 30
-            jc address
-            sui 2
-            mvi b, 0x04
-            jmp address
-regular_pose:
-            cpi 28
-            jc address
-            sui 28
-            mvi b, 0x04
-            cpi 28
-            jc address
-            sui 28
-            mvi c, RAM_DISK_S_BACKBUFF2 | WORK
-address:
-            ; Each masked frame occupies 1056 = 1024 + 32 bytes.
             mov l, a
             mvi h, 0
-            .loop 5
-                dad h
-            .endloop
-            rlc
-            rlc
-            add h
-            add b
-            mov h, a
-            di
-            shld sprite_sp + 1
+            dad h
+            dad h
+            lxi b, sprite_table
+            dad b
+            mov a, m
+            sta sprite_sp + 1
+            inx h
+            mov a, m
+            sta sprite_sp + 2
+            inx h
+            mov c, m
+            inx h
+            mov a, m
+            sta draw_plane + 1
+            mov b, a
+            mvi a, 32
+            sub b
+            sta draw_step + 1
+            mov a, e
+            sta draw_bottom + 1
             lxi h, 0
             dad sp
             shld restore_stack + 1
             mov a, c
+            di
             RAM_DISK_ON_BANK()
 sprite_sp:
             lxi sp, 0
@@ -404,7 +457,25 @@ sprite_sp:
 draw_plane:
             mvi e, 3
 draw_column:
+            ; Header: bottom offset (bit 7 selects opaque) and unrolled entry.
             ei
+            pop b
+draw_bottom:
+            mvi a, 0
+            add c
+            mov l, a
+            mov a, c
+            ora a
+            jm opaque_column
+            mov a, b
+            adi <draw_rows
+            sta draw_tail + 1
+            mvi a, 0
+            aci >draw_rows
+            sta draw_tail + 2
+draw_tail:
+            jmp 0
+draw_rows:
             .loop 44
                 pop b
                 mov a, m
@@ -413,17 +484,36 @@ draw_column:
                 mov m, a
                 inr l
             .endloop
-            mov a, l
-            sui 44
-            mov l, a
+column_done:
             inr h
             dcr e
             jnz draw_column
             mov a, h
-            adi 29
+draw_step:
+            adi 0
             mov h, a
             dcr d
             jnz draw_plane
+            jmp finish_blit
+opaque_column:
+            mov a, l
+            xri 128
+            mov l, a
+            mov a, b
+            adi <opaque_rows
+            sta opaque_tail + 1
+            mvi a, 0
+            aci >opaque_rows
+            sta opaque_tail + 2
+opaque_tail:
+            jmp 0
+opaque_rows:
+            .loop 44
+                pop b
+                mov m, b
+                inr l
+            .endloop
+            jmp column_done
 finish_blit:
             di
 restore_stack:
@@ -444,12 +534,12 @@ disk_error:
             hlt
 
 music_name:   .text "MUSIC   BIN"
-poses_name:   .text "POSES   BIN"
-actions_name: .text "ACTIONS BIN"
-effects_name: .text "EFFECTS BIN"
-world_name:   .text "WORLD   BIN"
-run_name:     .text "RUN     BIN"
-roll_name:    .text "ROLL    BIN"
+act0_name:    .text "ACT0    BIN"
+act1_name:    .text "ACT1    BIN"
+act2_name:    .text "ACT2    BIN"
+act3_name:    .text "ACT3    BIN"
+act4_name:    .text "ACT4    BIN"
+act5_name:    .text "ACT5    BIN"
 bridge_name:  .text "BRIDGE  BIN"
 ledge_name:   .text "LEDGE   BIN"
 arena_name:   .text "ARENA   BIN"
@@ -461,17 +551,25 @@ conrad_name:  .text "CONRAD  BIN"
 time_name:    .text "TIME    BIN"
 ian_name:     .text "IAN     BIN"
 watch_name:   .text "WATCH   BIN"
-music_load: FDD_LOAD_PARAMS(music_name, RAM_DISK_S2, _gc_song_data, MUSIC_LEN)
 sheets:
-            FDD_LOAD_PARAMS(roll_name, RAM_DISK_S2, 0xa000, ROLL_LEN)
-            FDD_LOAD_PARAMS(poses_name, RAM_DISK_S3, 0x8000, POSES_LEN)
-            FDD_LOAD_PARAMS(actions_name, RAM_DISK_OFF_CMD, SCR_BUFF0_ADDR, ACTIONS_LEN)
-effects_load:
-            FDD_LOAD_PARAMS(effects_name, RAM_DISK_OFF_CMD, SCR_BUFF0_ADDR, EFFECTS_LEN)
-world_load:
-            FDD_LOAD_PARAMS(world_name, RAM_DISK_OFF_CMD, SCR_BUFF0_ADDR, WORLD_LEN)
-run_load:
-            FDD_LOAD_PARAMS(run_name, RAM_DISK_OFF_CMD, SCR_BUFF0_ADDR, RUN_LEN)
+            FDD_LOAD_PARAMS(music_name, RAM_DISK_S2, _gc_song_data, MUSIC_LEN)
+            .byte 0
+            FDD_LOAD_PARAMS(act0_name, RAM_DISK_S3, 0x8000, ACT0_LEN)
+            .byte 0
+            FDD_LOAD_PARAMS(act1_name, RAM_DISK_S2, 0xa000, ACT1_LEN)
+            .byte 0
+            FDD_LOAD_PARAMS(act2_name, RAM_DISK_OFF_CMD, SCR_BUFF0_ADDR, ACT2_LEN)
+            .byte RAM_DISK_S0
+            .word ACT2_LEN
+            FDD_LOAD_PARAMS(act3_name, RAM_DISK_OFF_CMD, SCR_BUFF0_ADDR, ACT3_LEN)
+            .byte RAM_DISK_S1
+            .word ACT3_LEN
+            FDD_LOAD_PARAMS(act4_name, RAM_DISK_OFF_CMD, SCR_BUFF0_ADDR, ACT4_LEN)
+            .byte RAM_DISK_S2
+            .word ACT4_LEN
+            FDD_LOAD_PARAMS(act5_name, RAM_DISK_OFF_CMD, SCR_BUFF0_ADDR, ACT5_LEN)
+            .byte RAM_DISK_S3
+            .word ACT5_LEN
 scene_loads:
             FDD_LOAD_PARAMS(bridge_name, RAM_DISK_OFF_CMD, scene_buffer, BRIDGE_LEN)
             FDD_LOAD_PARAMS(ledge_name, RAM_DISK_OFF_CMD, scene_buffer, LEDGE_LEN)

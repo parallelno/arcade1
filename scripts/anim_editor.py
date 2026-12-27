@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QPushB
                                QSlider, QWidget)
 
 from editor import Editor, choice, launch, spin, sprite
-from project import ARRAYS, ICONS, LIMITS, animation_header
+from project import ARRAYS, ICONS, LIMITS, animation_header, motion_ticks
 
 CLIPS = {
     "Runner": {
@@ -217,11 +217,11 @@ class AnimationEditor(Editor):
             local -= length
         dx = dy = 0
         if (clip == "Standing jump" and i == 2) or (clip == "Moving jump" and i == 0):
-            dy = d["jump_arc"][local // d["jump_ticks"]]
+            dy = motion_ticks(d["jump_arc"], d["jump_ticks"])[local]
         if clip == "Running leap":
-            sample = min(12, t // d["leap_ticks"])
-            dx = d["leap_distance"][sample] - d["leap_distance"][-1] // 2
-            dy = d["leap_arc"][sample]
+            sample = min(12 * d["leap_ticks"], t)
+            dx = motion_ticks(d["leap_distance"], d["leap_ticks"], 4)[sample] - d["leap_distance"][-1] // 2
+            dy = motion_ticks(d["leap_arc"], d["leap_ticks"])[sample]
         elif clip == "Moving jump":
             travel = min((t*3 + 4) & ~3, d["jump_range"]) if i == 0 else d["jump_range"]
             dx = travel - d["jump_range"] // 2
@@ -233,8 +233,10 @@ class AnimationEditor(Editor):
             dx = [76,80,84,92,100,80,92,96][i] - 88
             dy = ([174,121,115,80,49,47,39,10][i] - 92) // 3
         elif clip == "Run":
-            dx = (t * d["run_rate"] // 50 * 4 + 40) % 112 - 56
-        elif clip in ("Walk", "Roll"):
+            dx = (t * d["run_rate"] // 25 * 2 + 40) % 112 - 56
+        elif clip == "Walk":
+            dx = i * 4 - 8 + (2 if local >= d["walk_ticks"] // 2 else 0)
+        elif clip == "Roll":
             dx = i * 4 - 8
         elif clip in ("Shot", "Plasma"):
             dx = t * d[clip.lower() + "_speed"] // 3 - 24

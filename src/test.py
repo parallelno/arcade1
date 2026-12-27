@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import msgpack
+import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -97,6 +98,51 @@ def check(sock):
                 x <= (i >> 8) % 32 < x + 3 and y <= i % 256 < y + 44 for i in changed
             ), "missing runner or stale pixels outside the current rectangle"
 
+        def check_pixels(name):
+            # Sample only completed presentations, never an in-flight blit.
+            positions = memory(symbols["previous"], 22)
+            if positions != memory(symbols["current"], 22):
+                return None
+            poses = memory(symbols["old_frames"], 11)
+            requested = memory(symbols["frames"], 11)
+            screen = memory(0x8000, 32768)
+            if screen != memory(0x68000, 32768):
+                return None
+            expected = bytearray((BUILD / f"{name}.raw").read_bytes())
+            for i, address in enumerate(struct.unpack("<11H", positions)):
+                if not address:
+                    continue
+                index = poses[i]
+                if index != requested[i]:
+                    return None
+                # Recompose from the editor sheets, not the packed column streams.
+                shift = 2 if index >= 170 else 0
+                if index >= 186:
+                    index -= 186 - 142
+                elif index >= 170:
+                    index -= 170 - 4
+                for base, sheet in [(142, "RUN"), (112, "WORLD"), (90, "ROLL"),
+                                    (56, "EFFECTS"), (28, "ACTIONS"), (0, "POSES")]:
+                    if index >= base:
+                        break
+                if 86 <= index < 90:
+                    base, sheet = (58, "POSES") if index < 88 else (60, "ACTIONS")
+                data = (BUILD / f"{sheet}.BIN").read_bytes()
+                raw = np.frombuffer(data, np.uint8, 1056, (index - base) * 1056).reshape(4, 3, 44, 2)
+                mask, ink = np.unpackbits(raw, axis=1).transpose(3, 0, 1, 2)
+                bottom = int(np.nonzero(mask[0] == 0)[1].min())
+                if bottom & 1 and (mask[0, :, -1] == 0).any():
+                    bottom -= 1
+                for x, y in zip(*np.nonzero(mask[0] == 0)):
+                    col, bit = divmod(int(x) + shift, 8)
+                    offset = address - 0x8000 - bottom + 256 * col + int(y)
+                    for plane in range(4):
+                        pos = offset + 8192 * plane
+                        expected[pos] &= 255 ^ (128 >> bit)
+                        expected[pos] |= int(ink[plane, x, y]) << (7 - bit)
+            assert screen == expected, ("dirty frame mismatch", name, poses, positions)
+            return poses[0]
+
         def frame():
             raw = request(-3)
             return Image.frombytes("RGBA", (raw["width"], raw["height"]), raw["pixels"])
@@ -116,10 +162,27 @@ def check(sock):
         key(0x70, False)
         key(0x71, False)
         request(6)
+        for filled in range(0, 15, 2):
+            for _ in range(120):
+                run(1)
+                strip = memory(0xE880, 16 * 256)[::256]
+                if strip == b"\x01" + b"\xff" * filled + bytes(14 - filled) + b"\x80":
+                    break
+            else:
+                raise AssertionError(("loading bar", filled, strip))
         wait_room(3)
         check_room("OPEN")
         capture("start.png")
         key(0x27, True)
+        key(0xA5, True)
+        shifts = set()
+        for _ in range(24):
+            run(1)
+            index = check_pixels("OPEN")
+            if index is not None:
+                shifts.add((index & 1) * 4 + (2 if index >= 170 else 0))
+        assert shifts == {0, 2, 4, 6}, shifts
+        key(0xA5, False)
         until("runner_x", lambda x: x >= 76)
         key(0x27, False)
         tap(0x28)
@@ -149,10 +212,9 @@ def check(sock):
         wait_room(5)
 
         def check_assets():
-            for name, addr in [("MUSIC", 0x78EE0), ("RUN", 0x70400),
-                               ("ROLL", 0x7A000), ("WORLD", 0x60400),
-                               ("POSES", 0x88000),
-                               ("ACTIONS", 0x80400), ("EFFECTS", 0x50400)]:
+            for name, addr in [("MUSIC", 0x78EE0), ("ACT0", 0x88000),
+                               ("ACT1", 0x7A000), ("ACT2", 0x50400),
+                               ("ACT3", 0x60400), ("ACT4", 0x70400), ("ACT5", 0x80400)]:
                 blob = (BUILD / f"{name}.BIN").read_bytes()
                 assert memory(addr, len(blob)) == blob, name
 
@@ -260,7 +322,14 @@ def check(sock):
         run(6)
         capture("stunbot.png")
         until("plasma_y", lambda n: n > 0)
-        until("health", lambda hp: hp == 3)
+        checked = 0
+        for _ in range(200):
+            run(1)
+            if check_pixels("ARENA") is not None:
+                checked += 1
+            if value("health") == 3:
+                break
+        assert value("health") == 3 and checked, ("plasma hit", checked)
         check_assets()
         assert memory(0x58000, 32768) == (BUILD / "ARENA.raw").read_bytes()
         until("ready", lambda n: n == 0, 650)

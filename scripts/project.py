@@ -70,6 +70,16 @@ def macro(name):
     return name.upper().replace(" ", "_")
 
 
+def motion_ticks(values, period, grid=1):
+    """Interpolate editor keyframes without landing before the last tick."""
+    samples = []
+    for start, end in zip(values, values[1:]):
+        for tick in range(period):
+            value = start * (period - tick) + end * tick
+            samples.append((value + period - 1) // period // grid * grid)
+    return samples + [values[-1]]
+
+
 def animation_header(data):
     lines = []
     for key, (lo, hi) in LIMITS.items():
@@ -84,6 +94,10 @@ def animation_header(data):
         check(len(values) == length, f"{key} needs {length} values")
         for n in values:
             number(n, lo, hi, key)
+        if key == "jump_arc":
+            values = motion_ticks(values, data["jump_ticks"])
+        elif key.startswith("leap_"):
+            values = motion_ticks(values, data["leap_ticks"], 4 if key == "leap_distance" else 1)
         lines.append(f"static const u8 {key}[] = {{{','.join(map(str, values))}}};")
     for key in ("jump_arc", "leap_arc"):
         arc = data[key]

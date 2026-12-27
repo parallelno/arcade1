@@ -8,7 +8,9 @@ DEV := $(TOOLS)/devector
 FLAGS := -D STACK_MAIN_PROGRAM_ADDR=0x7ffe -f obj
 SCENES := BRIDGE LEDGE ARENA OPEN CUBE REPLAY HELLO CONRAD TIME IAN WATCH
 SCENES += A1 D1 A2 C2 D2 E2 F2 A3 B3 C3 D3 E3 F3 A4 B4 C4 D4 E4 F4 A5 B5 C5 D5
-ASSETS := $(addprefix build/,$(addsuffix .BIN,$(SCENES) POSES ACTIONS EFFECTS ROLL MUSIC WORLD RUN))
+SHEETS := $(addprefix build/,$(addsuffix .BIN,POSES ACTIONS EFFECTS ROLL WORLD RUN))
+ACTORS := $(addprefix build/ACT,$(addsuffix .BIN,0 1 2 3 4 5))
+ASSETS := $(addprefix build/,$(addsuffix .BIN,$(SCENES) MUSIC))
 RAW := $(addprefix build/,$(addsuffix .raw,$(SCENES) MUSIC))
 CLANG := $(TOOLS)/v6clang/bin/clang.exe
 TARGET := -target i8080-unknown-v6clang
@@ -27,7 +29,7 @@ $(REF)\ gameplay.mp4:
 	@echo Missing local gameplay recording. See "Required local recording" in README.md. 1>&2
 	@exit /b 1
 
-$(ASSETS) $(RAW) build/sfx.asm build/world.asm &: src/assets.py ref/gameplay01.mp4 $(REF)\ gameplay.mp4 \
+$(SHEETS) $(ASSETS) $(RAW) build/sfx.asm build/world.asm &: src/assets.py ref/gameplay01.mp4 $(REF)\ gameplay.mp4 \
     $(REF)\ jump\ and\ fall.mp4 \
     $(REF)\ Playable\ Characters.png $(REF)\ Enemies\ -\ Small\ Robot.png \
     $(REF)\ Levels\ -\ Stage\ 01_\ Titan\ Jungle.png $(REF)\ Miscellaneous\ -\ Font.png \
@@ -37,7 +39,10 @@ $(ASSETS) $(RAW) build/sfx.asm build/world.asm &: src/assets.py ref/gameplay01.m
 build/v6.o: Makefile $(ASM) $(GEL)/v6.asm $(ENGINE) | build
 	"$(ASM)" "$(GEL)/v6.asm" -I "$(GEL)" $(FLAGS) -D V6_FDD=1 -D V6_CONTROLS=1 -D V6_MUSIC=1 -D V6_INTERRUPTIONS=1 -D V6_CHARS=1 -D V6_HERO=0 -D V6_ROOMS=0 -D V6_VFX=0 -o build\v6.o
 
-build/main.o: src/main.asm Makefile $(ASM) $(GEL)/v6.asm $(ENGINE) $(ASSETS) build/sfx.asm build/world.asm | build
+$(ACTORS) build/sprites.asm &: src/pack.py $(SHEETS) src/animation.json | build
+	"$(PYTHON)" src\pack.py
+
+build/main.o: src/main.asm src/compose.asm Makefile $(ASM) $(GEL)/v6.asm $(ENGINE) $(ASSETS) $(ACTORS) build/sprites.asm build/sfx.asm build/world.asm | build
 	"$(ASM)" src\main.asm -I "$(GEL)" $(FLAGS) -o build\main.o
 
 $(DATA) &: src/animation.json src/screens.json scripts/project.py | build
@@ -50,8 +55,8 @@ build/arcade.rom build/arcade.map &: build/main.o build/game.o build/v6.o
 	"$(CLANG)" $(TARGET) -nostdlib build\main.o build\game.o build\v6.o -Wl,-Map,build\arcade.map -o build\arcade.rom
 	"$(PYTHON)" -c "import re,pathlib,sys; m=re.search(r'(?m)^\s*([0-9a-f]+).*__bss_end =',pathlib.Path('build/arcade.map').read_text()); m or sys.exit('Missing __bss_end in linker map'); int(m[1],16)<0x7c00 or sys.exit('Stack overlap: __bss_end = 0x'+m[1])"
 
-build/arcade.fdd: build/arcade.rom $(FDD) $(ASSETS)
-	"$(FDD)" --boot build\arcade.rom $(foreach file,$(ASSETS),-i $(subst /,\,$(file))) -o build\arcade.fdd
+build/arcade.fdd: build/arcade.rom $(FDD) $(ASSETS) $(ACTORS)
+	"$(FDD)" --boot build\arcade.rom $(foreach file,$(ASSETS) $(ACTORS),-i $(subst /,\,$(file))) -o build\arcade.fdd
 
 run: all
 	"$(PYTHON)" -c "import json,pathlib; pathlib.Path('build/settings.json').write_text(json.dumps(dict(bootPath='boot/boots.bin')))"
@@ -60,11 +65,11 @@ run: all
 test: all $(RAW)
 	"$(PYTHON)" src\test.py
 
-test-editors: $(ASSETS) $(RAW)
+test-editors: $(SHEETS) $(RAW)
 	"$(PYTHON)" -B scripts\test_editors.py
 
-anim-editor: $(ASSETS) $(RAW)
+anim-editor: $(SHEETS) $(RAW)
 	"$(PYTHON)" -B scripts\anim_editor.py
 
-screen-editor: $(ASSETS) $(RAW)
+screen-editor: $(SHEETS) $(RAW)
 	"$(PYTHON)" -B scripts\screen_editor.py

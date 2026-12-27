@@ -10,6 +10,7 @@ u8 checkpoint;
 static const char *label, *shown;
 static u8 label_time;
 static void damage(void);
+static void find_points(void);
 
 typedef struct {
     u8 left, right, left_y, right_y;
@@ -40,6 +41,7 @@ static void stage_start(void) {
         enemy_y[i] = e->y;
     }
     shown = label = 0;
+    find_points();
     label_time = lift_y = mine_time = drop_limit = 0;
 }
 
@@ -69,15 +71,26 @@ enum { SAVE = FLAGS, GENERATOR, DOWN_EXIT, UP_EXIT, LIFT_UP, LIFT_DOWN };
 typedef struct { u8 id, x, y, action, icon; const char *name; } Point;
 #include "build/points.inc"
 static const Point *active;
+static const Point *first_point, *end_point;
+
+static void find_points(void) {
+    const Point *end = points + sizeof points / sizeof *points;
+    first_point = points;
+    while (first_point != end && first_point->id != scene) ++first_point;
+    end_point = first_point;
+    while (end_point != end && end_point->id == scene) ++end_point;
+}
+
 static u8 distance(u8 x) {
     return x > runner_x ? x - runner_x : runner_x - x;
 }
 
 static void draw_stage(void) {
+    // v6clang clobbers a register-held iterator when storing active.
+    static const Point *volatile p;
     u8 slot = ITEM;
     active = 0;
-    for (const Point *p = points; p < points + sizeof points / sizeof *p; ++p) {
-        if (p->id != scene) continue;
+    for (p = first_point; p != end_point; ++p) {
         if (p->action < FLAGS && flag[p->action]) continue;
         if (p->action == ID_CARD && !flag[RESCUED]) continue;
         if (p->action == TELEPORTER && (!flag[LIFT_ON] || flag[RESCUED])) continue;
@@ -106,7 +119,6 @@ static void notice(const char *s) {
 static void prompt(void) {
     const char *s = 0;
     if (label_time) {
-        --label_time;
         s = label;
     } else if (active) s = active->name;
     if (shown != s) {
@@ -139,6 +151,8 @@ static void ride(u8 destination) {
         render();
     }
     lift_y = 0;
+    render();
+    reset_clock = 1;
 }
 
 static void finish_stage(void) {
@@ -224,7 +238,7 @@ static void use_point(void) {
 }
 
 static u8 interact(void) {
-    u8 extra = read_extra();
+    u8 extra = extra_keys;
     u8 pressed = extra & ~last_extra;
     last_extra = extra;
     if (pressed & 2) inspect_item();
@@ -324,7 +338,7 @@ static u8 stage_floor(void) {
     }
     if (height == LOW) {
         if ((scene == B3 && distance(B3_MINE) < 8) || (scene == F3 && distance(F3_MINE) < 8)) {
-            if (++mine_time == 10) death = 14;
+            if (!combat_phase && ++mine_time == 10) death = 14;
         } else mine_time = 0;
         if ((scene == B5 && distance(B5_ACID) < 10) || (scene == D4 && distance(D4_ACID) < 10))
             damage();
