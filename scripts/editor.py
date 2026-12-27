@@ -42,6 +42,17 @@ def sprite(index):
     raw = (BUILD / f"{sheet}.BIN").read_bytes()
     pos = (index - start + offset) * 1056
     planes = np.frombuffer(raw[pos:pos+1056], np.uint8).reshape(4, 3, 44, 2)
+    return masked_image(planes)
+
+
+@lru_cache(maxsize=64)
+def motion_sprite(index):
+    raw = (BUILD / "MOTION.raw").read_bytes()
+    planes = np.frombuffer(raw, np.uint8, 1408, index * 1408).reshape(4, 4, 44, 2)
+    return masked_image(planes[:, :3])
+
+
+def masked_image(planes):
     bits = np.unpackbits(planes.transpose(3, 2, 1, 0)[:, ::-1], axis=2)
     return image(bits[1] @ [8, 4, 2, 1], (1 - bits[0, :, :, 0]) * 255)
 

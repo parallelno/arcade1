@@ -66,11 +66,40 @@ def scene(name, pixels):
     raw.write_bytes(planes(pixels).tobytes())
     with TemporaryDirectory() as folder:
         packed = Path(folder) / name
-        subprocess.run([ZX0, "-classic", "-c", raw, packed], check=True, stdout=subprocess.DEVNULL)
-        data = packed.read_bytes()
+        source = raw
+        tail = b""
+        if name == "CUBE":
+            # Allow a 1 KiB gap between the ends of the output and in-place
+            # ZX0 stream. The loader saves the raw tail before decoding.
+            source = Path(folder) / "prefix"
+            pixels = raw.read_bytes()
+            source.write_bytes(pixels[:-1024])
+            tail = pixels[-1024:]
+        subprocess.run([ZX0, "-classic", "-c", source, packed], check=True, stdout=subprocess.DEVNULL)
+        data = tail + packed.read_bytes()
         if len(data) > 32768:
             raise ValueError(f"{name} exceeds scene buffer")
         (OUT / f"{name}.BIN").write_bytes(data + bytes(len(data) % 2))
+
+
+def armed_pose():
+    rows = [
+        "      cc", "     cccc", "     cccd", "     ccdd",
+        "     cddd     444444", "     ccdd     d4444", "    4ccd44444ddd",
+        "    444444444dd", "   44cc4cccccc", "   4ccc4cc",
+        "   4cccdcc", "   4ccddcc", "   4ccddcc", "   4cccddc",
+        "   4ccccdc", "   4cccccc", "   4ccccce", "    cceeea",
+        "    cceeaf", "    ceeafff", "     eeafff",
+        "    eeeaffff", "    eeaaffff", "    eea  ffff", "   aee   ffff",
+        "   aee    fff", "   ae     fff", "  aee     fff", "  ae      fff",
+        "  ae      fff", " ae       fff", " ae       fff", " ae       fff",
+        " ae       fff", " ae       fff", "ae        fff", "ae        fff",
+        "ae        fff", "a         4666", "46        66666",
+    ]
+    ink = np.full((44, 20), 16, np.uint8)
+    for y, row in enumerate(rows, 4):
+        ink[y, :len(row)] = ["0123456789abcdef ".index(c) for c in row]
+    return ink
 
 
 def sprite(image, mirrored=True):
@@ -99,6 +128,13 @@ def actor(pixels, mask):
     left = (20 - size[0]) // 2
     out[-size[1]:, left:left+size[0]] = Image.fromarray(ink).resize(size, Image.Resampling.NEAREST)
     return out
+
+
+def mutant_poses():
+    with Image.open(ROOT / "src" / "mutant.png") as source:
+        if source.mode != "P" or source.size != (80, 176) or source.info.get("transparency") != 16:
+            raise ValueError("Expected 4x4 indexed mutant cells with transparent index 16")
+        return np.array(source).reshape(4, 44, 4, 20).transpose(0, 2, 1, 3).reshape(16, 44, 20)
 
 
 def graphics():
@@ -149,7 +185,7 @@ def graphics():
     def metal(r, g, b):
         return (b > g + 8) | (r > g + 12) | (b > 140) | (r + g + b < 90)
 
-    mutant = prop(58, 178, 151, 24, 33, person)
+    mutant = mutant_poses()[0]
     props = [
         mutant, mutant[:, ::-1], prop(336, 43, 94, 19, 29, person),
         prop(198, 214, 166, 23, 18, person),
@@ -172,7 +208,6 @@ def graphics():
         scene(name, room)
         if name == "LEDGE":
             title = recorded(6)
-            room[16:26, 72:168] = indexed(title[12:20, 72:168], 10)
             room[8:30, 232:248] = indexed(title[6:22, 232:248], 22)
             scene("OPEN", room)
 
@@ -249,20 +284,20 @@ def graphics():
     for row, col in [(0, 1), (48, 2), (48, 4), (48, 7), (48, 9)]:
         sprites.extend(sprite(pose(row, col)[:, ::-1]))
     sprites.extend(sprite(jump_pose(383)))
-    sprites.extend(sprite(pose(816, 1)[:, ::-1]))
-    sprites.extend(sprite(cut(arena, 100.25, 98, 56, radius=16), False))
+    sprites.extend(sprite(pose(46*48, 1)[:, ::-1]))
+    gap_reach = cut(arena, 100.25, 98, 56, radius=16)
+    sprites.extend(sprite(gap_reach, False))
     palette = (PALETTE @ [1, 8, 64]).astype(np.uint8).tobytes()
     (OUT / "POSES.BIN").write_bytes(sprites + palette)
     actions = [
-        pose(336, 8), pose(1440, 6)[:, ::-1],
-        cut(arena, 91.3, 124, 161)[:, ::-1],
-        cut(arena, 91.65, 127, 145)[:, ::-1],
-        cut(arena, 92.25, 115, 126)[:, ::-1],
+        armed_pose(), pose(21*48, 6)[:, ::-1],
+        pose(1200, 4),
+        pose(25*48, 3)[:, ::-1],
+        pose(25*48, 2)[:, ::-1],
         cut(arena, 88.67, 66, 185), jump_pose(401),
     ]
     climbing = b"".join(sprite(pose) for pose in actions)
-    swing = sprite(cut(arena, 100.8, 130, 91, radius=16), False)
-    (OUT / "ACTIONS.BIN").write_bytes(climbing + swing)
+    (OUT / "ACTIONS.BIN").write_bytes(climbing + sprite(gap_reach[:, ::-1], False))
 
     effects = [
         bot(9, 8, 27, 25), bot(6, 60, 26, 86),
@@ -298,7 +333,7 @@ def audio(second, duration):
 def sound_effects():
     lines = []
     for name, second, frames in [("shot", 86.02, 7), ("hit", 85.72, 7),
-                                 ("blast", 87.66, 19), ("step", 79.6, 5)]:
+                                 ("blast", 87.66, 19)]:
         samples = audio(second, frames / 50).reshape(frames, 160)
         levels = np.abs(np.fft.rfft(samples * np.hanning(160), 800, axis=1))
         tones = []

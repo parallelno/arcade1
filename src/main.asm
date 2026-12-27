@@ -1,6 +1,6 @@
 .global main, load_scene, wait_frame, compose, sprite_bottom, old_frames
-.global shot_sound, hit_sound, blast_sound, step_sound, start_message, end_message
-.global caption, read_extra
+.global shot_sound, hit_sound, blast_sound, start_message, end_message
+.global caption
 .include "common/v6_consts.asm"
 .include "common/v6_macros.asm"
 .include "controls/v6_controls_consts.asm"
@@ -25,6 +25,12 @@ ACT2_LEN .filesize "build/ACT2.BIN"
 ACT3_LEN .filesize "build/ACT3.BIN"
 ACT4_LEN .filesize "build/ACT4.BIN"
 ACT5_LEN .filesize "build/ACT5.BIN"
+ACT6_LEN .filesize "build/ACT6.BIN"
+ACT7_LEN .filesize "build/ACT7.BIN"
+ACT8_LEN .filesize "build/ACT8.BIN"
+ACT9_LEN .filesize "build/ACT9.BIN"
+ACT10_LEN .filesize "build/ACT10.BIN"
+ACT11_LEN .filesize "build/ACT11.BIN"
 scene_buffer = 0x8000
 WORK = RAM_DISK_M_BACKBUFF | RAM_DISK_M_8F
 
@@ -51,8 +57,8 @@ bar_palette:
             inx h
             dcr b
             jnz bar_palette
-            mvi h, 0xe8
-            mvi b, 16
+            mvi h, 0xe3
+            mvi b, 26
 bar_outline:
             mvi l, 123
             mvi m, 255
@@ -61,10 +67,10 @@ bar_outline:
             inr h
             dcr b
             jnz bar_outline
-            mvi h, 0xe8
+            mvi h, 0xe2
             mvi a, 1
             call bar_column
-            mvi h, 0xf7
+            mvi h, 0xfd
             mvi a, 128
             call bar_column
             mvi a, PALETTE_UPD_REQ_YES
@@ -72,7 +78,7 @@ bar_outline:
             hlt
             call v6_sfx_player_init
             lxi h, sheets
-            mvi d, 0xe9
+            mvi d, 0xe3
 load_resource:
             push d
             push h
@@ -92,9 +98,49 @@ load_resource:
             inx h
             push h
             lxi h, 0x0400
+            cpi 192
+            jc resource_base
+            lxi h, 0x8000
+resource_base:
             dad b
             lxi d, SCR_BUFF0_ADDR
+            ora a
+            jm store_extra
             call mem_copy_to_ram_disk
+            jmp stored
+store_extra:
+            ; The engine's IRQ restores only disk 1. Load disk 0 with
+            ; interrupts masked before music or gameplay has started.
+            ani 63
+            shld extra_end + 1
+            lxi h, 0
+            dad sp
+            shld extra_restore + 1
+            mov h, b
+            mov l, c
+            dad d
+            di
+            out RAM_DISK0_PORT
+extra_end:
+            lxi sp, 0
+store_word:
+            dcx h
+            mov b, m
+            dcx h
+            mov c, m
+            push b
+            mov a, l
+            ora a
+            jnz store_word
+            mov a, h
+            cpi 0x80
+            jnz store_word
+            xra a
+            out RAM_DISK0_PORT
+extra_restore:
+            lxi sp, 0
+            ei
+stored:
             pop h
 resource_done:
             pop d
@@ -106,14 +152,14 @@ resource_done:
             mov d, h
             pop h
             mov a, d
-            cpi 0xf7
+            cpi 0xfd
             jnz load_resource
             lxi h, sample_controls
             shld controls_check_func_ptr
             jmp play
 bar_column:
-            mvi l, 124
-            .loop 8
+            mvi l, 123
+            .loop 10
                 mov m, a
                 inr l
             .endloop
@@ -123,18 +169,47 @@ bar_column:
 ; The engine increments its IRQ clock immediately after this hook.
 sample_controls:
             call controls_keys_check
+            ; Row 7 has Z (bit 2) and X (bit 0). Ignore PS/Alt and Tab.
+            mvi a, PORT0_OUT_IN
+            out 0
+            mvi a, KEY_CODE_ROW_7
+            out 3
+            in 2
+            cma
+            mov c, a
+            ani 4
+            rrc
+            rrc
+            rrc
+            mov b, a
+            mov a, c
+            ani 1
+            rrc
+            rrc
+            ora b
+            mov b, a
+            mvi a, KEY_CODE_ROW_5
+            out 3
+            in 2
+            cma
+            ani 2
+            rlc
+            rlc
+            rlc
+            ora b
+            mov b, a
+            mvi a, PORT0_OUT_OUT
+            out 0
+            lda v6_action_code
+            ani 0x2f
+            ora b
+            sta v6_action_code
             lda game_updates_required
             mov e, a
             mvi d, 0
             lxi h, input_history
             dad d
             lda v6_action_code
-            mov m, a
-            push d
-            call read_extra
-            pop d
-            lxi h, extra_history
-            dad d
             mov m, a
             ret
 
@@ -172,6 +247,8 @@ load_file:
             call fdd_load
             jc disk_error
             lda scene
+            cpi 4
+            jz decode_pickup
             cpi 5
             jc decode_room
             cpi 11
@@ -179,8 +256,21 @@ load_file:
             ; Small message pages keep IRQ-driven music playing during decode.
             lxi d, dialogue_buffer
             lxi b, SCR_BUFF0_ADDR
-            CALL_RAM_DISK_FUNC(dzx0, RAM_DISK_M_BACKBUFF2 | RAM_DISK_M_8F)
-            jmp present_room
+            call dzx0
+            jmp message_palette
+decode_pickup:
+            lxi h, 0x10000 - CUBE_LEN
+            lxi d, dialogue_buffer
+            lxi b, 1024
+            call mem_copy
+            lxi d, 0x10000 - CUBE_LEN + 1024
+            lxi b, SCR_BUFF0_ADDR
+            call dzx0
+            lxi h, dialogue_buffer
+            lxi d, 0xfc00
+            lxi b, 1024
+            call mem_copy
+            jmp game_palette
 decode_room:
             lxi d, scene_buffer
             lxi b, SCR_BUFF0_ADDR
@@ -189,16 +279,10 @@ decode_room:
             mvi a, RAM_DISK_M_BACKBUFF2 | RAM_DISK_M_8F
             call dzx0_rd
             ei
-present_room:
             mvi a, RAM_DISK_S_BACKBUFF2 | WORK
             call copy_room
             mvi a, RAM_DISK_S_BACKBUFF
             call copy_room
-            lda scene
-            cpi 11
-            jnc game_palette
-            cpi 5
-            jnc message_palette
 game_palette:
             lxi h, game_colors
             jmp set_colors
@@ -220,9 +304,6 @@ copy_room:
 
 shot_sound:
             lxi h, shot_cue
-            jmp v6_sfx_play
-step_sound:
-            lxi h, step_cue
             jmp v6_sfx_play
 hit_sound:
             lxi h, hit_cue
@@ -263,30 +344,6 @@ wait_frame:
             jnz v6_gc_flip_pause
             ret
 music_key:  .byte 0
-read_extra:
-            mvi a, PORT0_OUT_IN
-            out 0
-            mvi a, KEY_CODE_ROW_0
-            out 3
-            in 2
-            cma
-            ani 4
-            mov b, a
-            mvi a, KEY_CODE_ROW_5
-            out 3
-            in 2
-            cma
-            ani 2
-            ora b
-            mov b, a
-            mvi a, PORT0_OUT_OUT
-            out 0
-            lda border_color_idx
-            out 2
-            lda v6_scr_offset_y
-            out 3
-            mov a, b
-            ret
 
 ; Restore from the composited image when the previous prompt changes.
 caption:
@@ -420,10 +477,8 @@ plane_step:
             jnz restore_plane
             jmp finish_blit
 
-; A = packed frame, DE = destination. BC must remain the last POP word.
+; HL = packed frame, DE = destination. BC must remain the last POP word.
 draw_actor:
-            mov l, a
-            mvi h, 0
             dad h
             dad h
             lxi b, sprite_table
@@ -437,11 +492,23 @@ draw_actor:
             mov c, m
             inx h
             mov a, m
+            rlc
+            rlc
+            ani 3
+            inr a
             sta draw_plane + 1
             mov b, a
             mvi a, 32
             sub b
             sta draw_step + 1
+            mov a, c
+            ani RAM_DISK_M_8F
+            jnz frame_ready
+            push d
+            call fetch_frame
+            pop d
+            mvi c, WORK
+frame_ready:
             mov a, e
             sta draw_bottom + 1
             lxi h, 0
@@ -522,6 +589,56 @@ restore_stack:
             ei
             ret
 
+; Disk 0 cannot be mapped alongside the disk 1 working image. Stage one
+; frame in the inactive dialogue buffer, allowing IRQs between 32-byte reads.
+fetch_frame:
+            mov a, c
+            sta fetch_bank + 1
+            lxi h, 0
+            dad sp
+            shld fetch_restore + 1
+            lhld sprite_sp + 1
+            di
+            out RAM_DISK0_PORT
+            sphl
+            pop b
+            mov a, c
+            sta fetch_count + 1
+            lxi h, dialogue_buffer
+            shld sprite_sp + 1
+            jmp fetch_block
+fetch_more:
+            di
+fetch_bank:
+            mvi a, 0
+            out RAM_DISK0_PORT
+            xchg
+            sphl
+            xchg
+fetch_block:
+            .loop 16
+                pop b
+                mov m, c
+                inx h
+                mov m, b
+                inx h
+            .endloop
+            xchg
+            lxi h, 0
+            dad sp
+            xchg
+            xra a
+            out RAM_DISK0_PORT
+fetch_restore:
+            lxi sp, 0
+            ei
+fetch_count:
+            mvi a, 0
+            dcr a
+            sta fetch_count + 1
+            jnz fetch_more
+            ret
+
 disk_error:
             di
             call v6_gc_pause
@@ -540,6 +657,12 @@ act2_name:    .text "ACT2    BIN"
 act3_name:    .text "ACT3    BIN"
 act4_name:    .text "ACT4    BIN"
 act5_name:    .text "ACT5    BIN"
+act6_name:    .text "ACT6    BIN"
+act7_name:    .text "ACT7    BIN"
+act8_name:    .text "ACT8    BIN"
+act9_name:    .text "ACT9    BIN"
+act10_name:   .text "ACT10   BIN"
+act11_name:   .text "ACT11   BIN"
 bridge_name:  .text "BRIDGE  BIN"
 ledge_name:   .text "LEDGE   BIN"
 arena_name:   .text "ARENA   BIN"
@@ -570,12 +693,31 @@ sheets:
             FDD_LOAD_PARAMS(act5_name, RAM_DISK_OFF_CMD, SCR_BUFF0_ADDR, ACT5_LEN)
             .byte RAM_DISK_S3
             .word ACT5_LEN
+            FDD_LOAD_PARAMS(act6_name, RAM_DISK_OFF_CMD, SCR_BUFF0_ADDR, ACT6_LEN)
+            .byte 128 | RAM_DISK_S0
+            .word ACT6_LEN
+            FDD_LOAD_PARAMS(act7_name, RAM_DISK_OFF_CMD, SCR_BUFF0_ADDR, ACT7_LEN)
+            .byte 128 | RAM_DISK_S1
+            .word ACT7_LEN
+            FDD_LOAD_PARAMS(act8_name, RAM_DISK_OFF_CMD, SCR_BUFF0_ADDR, ACT8_LEN)
+            .byte 128 | RAM_DISK_S2
+            .word ACT8_LEN
+            FDD_LOAD_PARAMS(act9_name, RAM_DISK_OFF_CMD, SCR_BUFF0_ADDR, ACT9_LEN)
+            .byte 128 | RAM_DISK_S3
+            .word ACT9_LEN
+            ; Bit 7 selects disk 0, bit 6 selects its upper half-bank.
+            FDD_LOAD_PARAMS(act10_name, RAM_DISK_OFF_CMD, SCR_BUFF0_ADDR, ACT10_LEN)
+            .byte 192 | RAM_DISK_S0
+            .word ACT10_LEN
+            FDD_LOAD_PARAMS(act11_name, RAM_DISK_OFF_CMD, SCR_BUFF0_ADDR, ACT11_LEN)
+            .byte 192 | RAM_DISK_S1
+            .word ACT11_LEN
 scene_loads:
             FDD_LOAD_PARAMS(bridge_name, RAM_DISK_OFF_CMD, scene_buffer, BRIDGE_LEN)
             FDD_LOAD_PARAMS(ledge_name, RAM_DISK_OFF_CMD, scene_buffer, LEDGE_LEN)
             FDD_LOAD_PARAMS(arena_name, RAM_DISK_OFF_CMD, scene_buffer, ARENA_LEN)
             FDD_LOAD_PARAMS(open_name, RAM_DISK_OFF_CMD, scene_buffer, OPEN_LEN)
-            FDD_LOAD_PARAMS(cube_name, RAM_DISK_OFF_CMD, scene_buffer, CUBE_LEN)
+            FDD_LOAD_PARAMS(cube_name, RAM_DISK_OFF_CMD, 0x10000 - CUBE_LEN, CUBE_LEN)
             FDD_LOAD_PARAMS(replay_name, RAM_DISK_OFF_CMD, dialogue_buffer, REPLAY_LEN)
             FDD_LOAD_PARAMS(hello_name, RAM_DISK_OFF_CMD, dialogue_buffer, HELLO_LEN)
             FDD_LOAD_PARAMS(conrad_name, RAM_DISK_OFF_CMD, dialogue_buffer, CONRAD_LEN)

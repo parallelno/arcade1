@@ -15,7 +15,7 @@ NAMES = {"OPENING": "B1 • opening", "LEDGE": "B1 • return", "BRIDGE": "B2 �
 HEIGHTS = {"Start": 174, "Descent": 174, "Drop": 10, "Holocube": 174, "Exit": 10,
            "Grab": 93, "Lower bot": 10, "Upper bot": 174, "Mine": 10, "Acid": 10,
            "Barrier": 92, "Mist": 92, "Pit left": 92, "Pit right": 92, "Sentry": 56,
-           "Right shelf": 174}
+           "Right shelf": 174, "Upper shelf": 174, "Lower shelf": 10}
 OBJECT_SPRITES = {"Start": 0, "Holocube": 110, "Lower bot": 56, "Upper bot": 56,
                   "Mine": 134, "Acid": 140, "Sentry": 132, "Mist": 134}
 
@@ -83,8 +83,13 @@ class MapView(QWidget):
                 obj = room.get("objects", {})
                 if e.room_id == "C5" and index == 1:
                     spans = [(0, obj["Pit left"]), (obj["Pit right"], 232)]
-                if "Right shelf" in obj and index == (0 if e.room_id == "LEDGE" else 2):
+                if e.room_id == "BRIDGE" and index == 2:
+                    spans.append((obj["Pit left"], obj["Pit right"]))
+                if "Right shelf" in obj and index == 2:
                     spans.append((obj["Right shelf"], 232))
+                if e.room_id in ("OPENING", "LEDGE") and index != 1:
+                    shelf = "Upper shelf" if index == 2 else "Lower shelf"
+                    spans.append((e.data["OPENING"]["objects"][shelf], 232))
                 for start, end in spans:
                     p.drawLine(start, 256-y, end, 256-y)
                 if e.room_id != "C5" or index != 1:
@@ -100,7 +105,8 @@ class MapView(QWidget):
             elif kind == "Enemy":
                 x, y, human = room["enemies"][index]
                 icon = 112 if human else 56
-                p.drawLine(x-8, 256-y, x+8, 256-y)
+                if not human:
+                    p.drawLine(x-8, 256-y, x+8, 256-y)
             elif kind == "Quest":
                 x, y, _, name, _ = room["points"][index]
                 icon = ICONS.get(name)
@@ -108,12 +114,12 @@ class MapView(QWidget):
             else:
                 x = room["objects"][index]
                 y = HEIGHTS[index]
+                if e.room_id == "BRIDGE" and index in ("Pit left", "Pit right"):
+                    y = 174
                 if e.room_id in ("ARENA", "LEDGE") and index == "Start":
                     y = 10
                 if e.room_id == "ARENA" and index == "Exit":
                     y = 174
-                if e.room_id == "LEDGE" and index == "Right shelf":
-                    y = 10
                 if index == "Barrier" and e.room_id != "C3":
                     y = 174
                 icon = OBJECT_SPRITES.get(index)
@@ -170,6 +176,8 @@ class ScreenEditor(Editor):
     def select(self):
         self.room_id = self.selector.currentData()
         self.room = self.data[self.room_id]
+        if self.room_id == "LEDGE":
+            self.room = dict(self.room, floors=self.data["OPENING"]["floors"])
         self.levels = (10, 93, 174) if self.room_id in ("OPENING", "LEDGE") else LEVELS
         if self.room_id == "BRIDGE":
             self.levels = (10, 91, 174)

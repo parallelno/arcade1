@@ -2,14 +2,15 @@ typedef unsigned char u8;
 typedef unsigned short u16;
 #include "build/animation.h"
 #include "build/screens.h"
+#include "build/motion.h"
 
-enum { RIGHT = 1, LEFT = 2, UP = 4, DOWN = 8, JUMP = 16, SPACE = 32,
+enum { RIGHT = 1, LEFT = 2, UP = 4, DOWN = 8, INVENTORY = 16, SPACE = 32,
        ACTION2 = 64, ACTION1 = 128, FIRE = 32, RUN = 64 };
 enum { BRIDGE, LEDGE, ARENA, OPENING, CUBE, REPLAY, HELLO, CONRAD, TIME, IAN, WATCH };
 enum { IDLE, WALK, LEAP = 5, DUCK, AIM, SHOOT_LOW, HANG, PULL, VAULT, FALL, LAND };
 enum { DRONE = 56, BURST = 60, BOLT = 64, GREEN_BOLT = 66, HURT = 68, EDGE = 70,
        DROP_HANG = 72, RELEASE = 74, CATCH = 76, DROP_SWING = 78,
-       LET_GO = 80, CROUCH_LAND = 82, REACH = 84, LONG_JUMP = 86, SWING = 88,
+       LET_GO = 80, CROUCH_LAND = 82, REACH = 84, LONG_JUMP = 86,
        ROLL = 90, HOLOCUBE = 110 };
 enum { HERO, LOWER, UPPER, PLASMA, ROUND, ITEM, PROP, EXTRA, SLOTS = ITEM + 6 };
 enum { A1 = 11, D1, A2, C2, D2, E2, F2, A3, B3, C3, D3, E3, F3,
@@ -20,56 +21,101 @@ enum { MUTANT = 112, ELDER = 116, INJURED = 118, LIFT = 120, ROCK = 122,
 
 extern volatile u8 v6_action_code, game_updates_required;
 extern void load_scene(u8), wait_frame(void), compose(void);
-extern void shot_sound(void), hit_sound(void), blast_sound(void), step_sound(void);
+extern void shot_sound(void), hit_sound(void), blast_sound(void);
 extern void start_message(void), end_message(void);
 extern void caption(const char *);
-volatile u8 input_history[256], extra_history[256];
+volatile u8 input_history[256];
 extern const u8 sprite_bottom[];
 
-u8 runner_x, scene, ready, sprite_index, pose, climbing, health;
+u8 runner_x, scene, ready, pose, climbing, health;
+u16 sprite_index;
 // Keep the two landing comparisons separate on the register-limited 8080.
 volatile u8 height;
 u8 armor[2], drone_x[2];
 u8 grounded, viewed, hop_held, walking;
-u8 armed, action_held;
-static u8 keys, facing, stride, landing, climb_y, climb_x, old_height;
+u8 armed, action_held, crouched;
+static u8 gun_ticks, turn_ticks, bend_ticks;
+volatile u8 used_action;
+static u8 keys, facing, stride, landing, climb_y, climb_x, old_height, entry_x, entry_y;
 static signed char velocity;
 static u8 tick, stun, cooldown, death, blast[2], patrol[2];
 static u8 plasma_x, plasma_y, round_x, round_y, shooting_left, plasma_left;
 static u8 descent, rolling, entry_roll, roll_stamp, deployed[2], run_frame, run_stamp, previous_keys;
 static u8 clock_now, last_step, step_fraction, jump_start, jump_base, jump_mode, jump_distance;
 static volatile u8 reset_clock;
-static u8 combat_phase, step_from, extra_keys, now;
+static u8 combat_phase, step_from, now;
 static u8 fall_start, fall_base, fall_steps, recovery_start, pull_start;
-enum { STANDING = 1, FORWARD, GAP_GRAB, RUN_LEAP };
+enum { STANDING = 1, FORWARD_JUMP, GAP_GRAB, RUN_LEAP, CLIMB_JUMP };
 u16 previous[SLOTS], current[SLOTS];
-u8 frames[SLOTS];
+u16 frames[SLOTS];
 static u8 enemy_y[2], mutant[2], anchor[2], defeated[ROOM_COUNT];
 static void draw_stage(void), stage_start(void), prompt(void), restart_stage(void);
 static void travel(u8, u8, u8);
 
-static void place(u8 slot, u8 x, u8 y, u8 index) {
+static void place(u8 slot, u8 x, u8 y, u16 index) {
     index += (x >> 2) & 1;
-    if (index < 170) index = sprite_map[index];
     frames[slot] = index;
     current[slot] = ((u16)(128 + (x >> 3)) << 8) | (u8)(y + sprite_bottom[index]);
 }
 
-static u8 runner_frame(void) {
-    if (stun > 9 || death) return HURT;
-    if (jump_mode == STANDING && scene != BRIDGE && (pose == LEAP || pose == FALL))
-        return LEAP * 4 + facing;
-    if (!jump_mode && pose == FALL) return DROP_ARMS + facing;
-    if (rolling) return ROLL + (rolling - 1) * 4 + facing;
-    if ((keys & RUN) && pose >= WALK && pose < LEAP) return SPRINT + run_frame + facing;
-    if (descent) return descent;
-    if (scene == OPENING && pose == DUCK) return EDGE;
-    if (!facing) {
-        if (scene == BRIDGE && pose == LEAP) return REACH;
-        if (climbing == 2) return SWING;
-        if ((pose == LEAP || pose == FALL) && jump_mode != STANDING) return LONG_JUMP;
+static u16 jump_frame(void) {
+    u8 age = clock_now - jump_start;
+    if (jump_mode == RUN_LEAP)
+        return AIRBORNE + (age < 3 * LEAP_TICKS ? 0 : age < 6 * LEAP_TICKS ? 4 :
+                           age < 9 * LEAP_TICKS ? 8 : 12) + facing;
+    if (pose == LAND) return LAND * 4 + facing;
+    if (pose == DUCK) return BEND + facing;
+    if (jump_mode == FORWARD_JUMP) {
+        age -= JUMP_PREPARE;
+        return AIRBORNE + (age < 7 ? 0 : age < 15 ? 4 : age < 23 ? 8 : 12) + facing;
     }
+    if (jump_mode == GAP_GRAB) return LONG_JUMP + facing;
+    if (scene == BRIDGE && !facing && jump_mode == STANDING) return REACH;
+    return LEAP * 4 + facing;
+}
+
+// Isolate the word lookup so v6clang preserves the index when adding facing.
+static u16 pull_frame(u8 index) {
+    static const u16 frames_by_stage[] = {
+        HANG * 4, HANG * 4, PULL * 4, VAULT * 4, PULL_BETWEEN,
+        PULL_BETWEEN + 4, PULL_PLANT, PULL_STAND, PULL_STAND + 4
+    };
+    return frames_by_stage[index];
+}
+
+static u8 pose_frame(void) {
     return pose * 4 + facing;
+}
+
+static u16 runner_frame(void) {
+    if (stun > 9 || death) return HURT;
+    if (descent) return descent;
+    if (rolling) {
+        if (rolling < 5 && (u8)(clock_now - roll_stamp) >= 2 * ROLL_TICKS)
+            return ROLL_BETWEEN + (rolling - 1) * 4 + facing;
+        return ROLL + (rolling - 1) * 4 + facing;
+    }
+    if (climbing) return pull_frame(climbing - 1) + facing;
+    if (grounded && gun_ticks && !(keys & FIRE) && !crouched)
+        return DRAW_GUN + ((gun_ticks > 4) == armed ? 0 : 4) + facing;
+    if (pose == LAND && landing)
+        return TOUCHDOWN + ((u8)(clock_now - recovery_start) < 8 ? 0 : 4) + facing;
+    if (jump_mode) return jump_frame();
+    if (pose == FALL) return DROP_ARMS + facing;
+    if (pose >= WALK && pose < LEAP) {
+        if (armed) return GUN_WALK + (stride & 3) * 8 + facing;
+        if (walking == 2) {
+            if ((u8)(clock_now - run_stamp) >= (RUN_TICKS + 1) / 2)
+                return RUN_BETWEEN + run_frame * 2 + facing;
+            return SPRINT + run_frame + facing;
+        }
+        if ((u8)(clock_now - last_step) >= WALK_TICKS / 2)
+            return WALK_BETWEEN + (stride & 3) * 8 + facing;
+    }
+    if (pose == DUCK && bend_ticks) return BEND + facing;
+    if (pose == SHOOT_LOW && !(keys & FIRE))
+        return (bend_ticks ? GUN_BEND : GUN_LOW) + facing;
+    return pose_frame();
 }
 
 static u8 visual_x(void) {
@@ -84,13 +130,25 @@ static u8 visual_x(void) {
 }
 
 static void place_runner(void) {
-    u8 frame = runner_frame(), x = visual_x();
+    u16 frame = runner_frame();
+    u8 x = visual_x();
     if (x & 2) {
         if (frame >= WALK * 4 && frame < LEAP * 4) frame += 170 - WALK * 4;
         else if (frame >= SPRINT && frame < DROP_ARMS) frame += 186 - SPRINT;
+        else if ((frame >= WALK_BETWEEN && frame < AIRBORNE) ||
+                 (frame >= GUN_WALK && frame < DRAW_GUN)) frame += 4;
         else x = runner_x;
     }
     place(HERO, x, height, frame);
+}
+
+static u16 mutant_frame(u8 i) {
+    u8 cell;
+    if (blast[i]) cell = 15 - ((blast[i] - 1) >> 2);
+    else if (deployed[i]) cell = mutant_attack[deployed[i]];
+    else cell = mutant_idle[(tick >> 2) & 7];
+    u16 frame = cell ? MUTANT_POSES + (cell - 1) * 4 : MUTANT;
+    return frame + patrol[i];
 }
 
 static void render(void) {
@@ -102,10 +160,12 @@ static void render(void) {
         if (scene >= A1) draw_stage();
         for (i = 0; i < 2; ++i) {
             if (blast[i] || armor[i]) {
-                u8 frame = blast[i] ? BURST + (blast[i] <= 2 ? 2 : 0)
-                                    : DRONE + (deployed[i] ? 2 : 0);
-                if (mutant[i] && !blast[i])
-                    frame = runner_x < drone_x[i] ? MUTANT : MUTANT + 2;
+                u16 frame = blast[i] ? BURST + (blast[i] <= 2 ? 2 : 0)
+                                     : DRONE + (deployed[i] ? 2 : 0);
+                if (mutant[i])
+                    frame = mutant_frame(i);
+                else if (!blast[i] && deployed[i] > DEPLOY_TICKS - 4)
+                    frame = DEPLOYING + (deployed[i] <= DEPLOY_TICKS - 2 ? 2 : 0);
                 place(LOWER + i, drone_x[i], enemy_y[i], frame);
             }
         }
@@ -125,12 +185,14 @@ static void spawn(void) {
     facing = pose = climbing = landing = stun = cooldown = death = 0;
     plasma_y = round_y = descent = hop_held = rolling = previous_keys = 0;
     walking = jump_mode = fall_base = fall_steps = 0;
+    gun_ticks = turn_ticks = bend_ticks = 0;
     grounded = 1;
 }
 
 static void enter(u8 room) {
     u8 i;
-    u8 backtrack = scene == D1 && room == ARENA;
+    u8 pit_x = room == BRIDGE && !height ? runner_x : 0;
+    u8 crossing = (room == ARENA && scene != ARENA) || (room == LEDGE && scene == ARENA);
     ready = 0;
     scene = room;
     load_scene(room);
@@ -139,13 +201,19 @@ static void enter(u8 room) {
     if (room <= OPENING || room >= A1) {
         spawn();
         tick = combat_phase = 0;
-        if (room <= OPENING && !backtrack) health = 4;
-        armor[0] = armor[1] = 1;
-        if (backtrack) {
-            runner_x = 220;
-            height = 174;
-            facing = 2;
-            armor[0] = armor[1] = 0;
+        if (room <= OPENING && !crossing && !pit_x) health = 4;
+        armor[0] = !(defeated[ARENA] & 1);
+        armor[1] = !(defeated[ARENA] & 2);
+        if (crossing) {
+            runner_x = entry_x;
+            height = entry_y;
+            facing = entry_x > 128 ? 2 : 0;
+        }
+        if (pit_x) {
+            runner_x = pit_x;
+            height = fall_base = 211;
+            grounded = 0;
+            pose = FALL;
         }
         deployed[0] = deployed[1] = 0;
         drone_x[0] = ARENA_LOWER_BOT;
@@ -159,6 +227,7 @@ static void enter(u8 room) {
         entry_roll = 0;
         roll_stamp = game_updates_required;
         render();
+        if (pit_x) fall_start = game_updates_required;
     }
     ready = 1;
     reset_clock = 1;
@@ -189,21 +258,23 @@ static void climb(void) {
     if (climbing == 1 && !(keys & UP)) return;
     if (climbing == 1) pull_start = clock_now;
     // The pull from the bridge to the upper shelf takes about 2.3 seconds.
-    if ((u8)(clock_now - pull_start) < pull_times[climbing - 1]) return;
-    ++climbing;
-    if (climbing <= 3) return;
-    height += 5;
-    if (climbing < 7) pose = PULL;
-    else {
-        pose = VAULT;
-        runner_x = climb_x;
-    }
+    u8 age = clock_now - pull_start;
+    if (age >= pull_times[climbing - 1]) ++climbing;
     if (climbing == 10) {
+        runner_x = climb_x;
         height = climb_y;
         climbing = 0;
+        hop_held = 1;
         grounded = 1;
-        pose = LAND;
+        pose = IDLE;
+        return;
     }
+    u8 depth = pull_depth[age];
+    height = climb_y - depth;
+    if (depth <= 20 && facing) runner_x = climb_x + 8;
+    if (depth <= 12) runner_x = facing ? climb_x + 4 : climb_x - 4;
+    if (!depth) runner_x = climb_x;
+    pose = climbing < 5 ? PULL : VAULT;
 }
 
 static void land(u8 floor) {
@@ -218,6 +289,13 @@ static void land(u8 floor) {
         jump_mode = fall_base = 0;
         velocity = 0;
     }
+}
+
+static void jump_to(u8 x, u8 y, u8 direction) {
+    climb_x = x;
+    climb_y = y;
+    facing = direction;
+    jump_mode = CLIMB_JUMP;
 }
 
 #include "stage.h"
@@ -235,7 +313,16 @@ static void descend(void) {
         height = poses[i][1];
         descent = poses[i][2];
         render();
-        for (u8 n = drop_times[i]; n; --n) wait_frame();
+        for (u8 n = drop_times[i]; n; --n) {
+            wait_frame();
+            // The scripted drop blocks normal input processing.
+            if ((descent == CATCH || descent == DROP_SWING) && (v6_action_code & UP)) {
+                grab(LEDGE_GRAB, 93, 0);
+                descent = 0;
+                reset_clock = 1;
+                return;
+            }
+        }
     }
     descent = 0;
     reset_clock = 1;
@@ -246,7 +333,7 @@ static void advance(void) {
     if (facing) {
         if (runner_x && !(scene == BRIDGE && height == 174 && runner_x <= BRIDGE_HIGH_L))
             runner_x -= 4;
-    } else if (runner_x < 232 && !(scene == OPENING && height == 174 && runner_x >= OPENING_HIGH_R))
+    } else if (runner_x < 232)
         runner_x += 4;
 }
 
@@ -300,18 +387,15 @@ static void step(void) {
         advance();
     }
     ++stride;
-    if (scene == LEDGE && !(stride & 7)) step_sound();
 }
 
 static void start_jump(void) {
     hop_held = 1;
-    jump_mode = (keys & (RIGHT | LEFT)) ? FORWARD : STANDING;
+    if (jump_mode != CLIMB_JUMP) jump_mode = (keys & RUN) ? FORWARD_JUMP : STANDING;
     if (walking == 2) jump_mode = RUN_LEAP;
-    if (scene == ARENA && height == 174 && runner_x <= 60 && !facing && ((keys & RIGHT) || walking == 2))
-        jump_mode = GAP_GRAB;
     jump_start = clock_now;
     jump_base = height;
-    jump_distance = walking && jump_mode == FORWARD ? 4 : 0;
+    jump_distance = 0;
     grounded = walking = 0;
 }
 
@@ -323,6 +407,7 @@ static void running_leap(u8 age) {
     }
     height = jump_base + leap_arc[age];
     velocity = age >= 6 * LEAP_TICKS ? -2 : 1;
+    if (jump_base < HIGH && height >= jump_base + 30 && !armed) catch_ledge();
 }
 
 // Isolate the bounded index: v6clang otherwise zeroes it at the branch merge.
@@ -340,36 +425,42 @@ static void jump_step(void) {
         return;
     }
     if (jump_mode == GAP_GRAB) {
-        // The C1 running leap ends below the rim, not on top of it.
-        static const u8 reach[] = {180, 188, 191, 188, 177, 156, 137};
-        u8 target = age >= 32 ? 116 : age * 4;
-        while (jump_distance < target && runner_x < 116) {
-            advance();
-            jump_distance += 4;
-        }
-        u8 remaining = (116 - runner_x) >> 4;
-        height = reach[remaining > 6 ? 0 : 6 - remaining];
-        velocity = remaining > 2 ? 1 : -2;
-        if (runner_x == 116) grab(124, 174, 0);
+        // Keep descending until the hands, rather than the feet, reach the rim.
+        if (distance(climb_x) > (facing ? 12 : 8)) advance();
+        height -= 4;
+        if (height <= HIGH - 37) grab(climb_x, HIGH, facing);
         return;
     }
-    if (jump_mode == STANDING) {
-        if (age < JUMP_PREPARE) {
-            pose = age < JUMP_PREPARE - 8 ? LAND : DUCK;
+    if (age < JUMP_PREPARE) {
+        pose = age < JUMP_PREPARE - 8 ? LAND : DUCK;
+        return;
+    }
+    age -= JUMP_PREPARE;
+    if (jump_mode == FORWARD_JUMP) {
+        // The standing launch traverses 60 pixels in 30 ticks.
+        if (!(age & 1) && age < 30) advance();
+        height = jump_base + (age == 30 ? 0 : forward_rise[age < 15 ? age : 30 - age]);
+        velocity = age < 15 ? 1 : -2;
+        return;
+    }
+    if (jump_mode == CLIMB_JUMP) {
+        u8 apex = 6 * JUMP_TICKS;
+        u8 target = facing ? climb_x + 12 : climb_x - 8;
+        if (age >= apex + 5) {
+            grab(climb_x, climb_y, facing);
             return;
         }
-        age -= JUMP_PREPARE;
-    } else {
-        // A moving leap must still clear the B1 and C5 gaps.
-        u8 distance = (age * 3 + 4) & 252;
-        if (distance > JUMP_RANGE || age >= 12 * JUMP_TICKS) distance = JUMP_RANGE;
-        while (jump_distance < distance) {
-            advance();
-            jump_distance += 4;
+        if (age >= apex / 2 || distance(target) > 24) {
+            if (runner_x < target) runner_x += 4;
+            if (runner_x > target) runner_x -= 4;
+        }
+        if (age >= apex) {
+            height += (climb_y - 37 - height + 1) >> 1;
+            return;
         }
     }
     jump_height(age);
-    if (scene == BRIDGE && jump_base == 174 && age >= 14) {
+    if (scene == BRIDGE && jump_base == HIGH && runner_x <= BRIDGE_HIGH_R && age >= 14) {
         enter(viewed ? LEDGE : CUBE);
         return;
     }
@@ -379,7 +470,12 @@ static void fall_step(void) {
     // A one-storey fall takes roughly 0.4 seconds in the 35 s sequence.
     u8 age = clock_now - fall_start;
     // Limit steering by elapsed time, not the number of actors being drawn.
-    while (fall_steps < 10 && fall_steps < (age >> 1)) {
+    u8 limit = 10;
+    if (railing_room()) {
+        if (fall_base == 93) limit = 5;
+        if (fall_base == LOW) limit = 0;
+    } else if (scene == BRIDGE && fall_base == 211) limit = 0;
+    while (fall_steps < limit && fall_steps < (age >> 1)) {
         if (keys & (RIGHT | LEFT)) advance();
         ++fall_steps;
     }
@@ -392,6 +488,7 @@ static void fall_step(void) {
 }
 
 static void ground_motion(void) {
+    u8 old_facing = facing;
     if (!jump_mode && !rolling) {
         if (keys & LEFT) facing = 2;
         if (keys & RIGHT) facing = 0;
@@ -400,23 +497,43 @@ static void ground_motion(void) {
         walking = 0;
         return;
     }
-    // A simultaneous direction + crouch-fire aims; a later direction starts a gun roll.
-    if (rolling || ((scene == ARENA || scene >= A1) && (keys & DOWN)
-        && (keys & (RIGHT | LEFT)) && (!(keys & FIRE)
-        || (previous_keys & (DOWN | FIRE | RIGHT | LEFT)) == (DOWN | FIRE))))
+    if (!crouched && (keys & DOWN) && !(previous_keys & DOWN)) bend_ticks = 5;
+    else if (bend_ticks) --bend_ticks;
+    if (armed && !rolling) {
+        if (keys & UP) crouched = 0;
+        else if (keys & DOWN) crouched = 1;
+    }
+    if (!crouched || !(keys & (RIGHT | LEFT))) turn_ticks = 0;
+    else if (old_facing != facing) turn_ticks = 9;
+    else if (turn_ticks) --turn_ticks;
+    // A direction pressed after crouching rolls; a simultaneous fire chord aims.
+    u8 gun_roll = crouched && !turn_ticks && (!(keys & FIRE) ||
+        (previous_keys & (FIRE | LEFT | RIGHT)) == FIRE);
+    if (rolling || ((keys & (RIGHT | LEFT)) && (gun_roll ||
+        (!armed && (keys & DOWN) && (scene == ARENA || scene >= A1)))))
         roll_step();
-    if (rolling || (keys & DOWN)) {
+    if (rolling || crouched || (keys & DOWN)) {
         walking = 0;
         pose = DUCK;
     } else if ((keys & (RIGHT | LEFT)) || (walking == 2 && (keys & RUN))) {
         step();
         pose = WALK + (stride & 3);
-        if (walking == 2 && !facing && !(keys & (RIGHT | LEFT))) {
-            if ((scene == LEDGE && height == LOW && runner_x + 8 >= LEDGE_LOW_R && runner_x <= LEDGE_LOW_R)
-                || (scene == ARENA && height == HIGH && runner_x + 8 >= ARENA_HIGH_R && runner_x <= ARENA_HIGH_R))
-                start_jump();
-        }
     } else walking = 0;
+}
+
+// Keep these unsigned comparisons separate: the 8080 has no overflow
+// flag for a signed range check spanning the midpoint of the screen.
+static void split_floor(u8 left, u8 right, u8 shelf, u8 floor) {
+    if ((runner_x >= left && runner_x <= right) || runner_x >= shelf) land(floor);
+}
+
+static void fall_out(void) {
+    if (scene == D1 && fall_base == LOW) travel(D2, 60, HIGH);
+    else if (scene == C5 && flag[BELT]) finish_stage();
+    else if (scene >= A1) restart_stage();
+    else if (railing_room() && runner_x >= BRIDGE_PIT_LEFT && runner_x <= BRIDGE_PIT_RIGHT)
+        enter(BRIDGE);
+    else spawn();
 }
 
 static void move(void) {
@@ -427,42 +544,40 @@ static void move(void) {
     }
     pose = IDLE;
     if (!rolling && scene >= A1 && interact()) return;
-    if (grounded && (keys & DOWN)) {
-        if (scene == OPENING && height == 174 && runner_x >= OPENING_DESCENT) {
+    if (grounded && !armed && scene == BRIDGE && !viewed && height == HIGH &&
+        runner_x <= BRIDGE_HOLOCUBE + 16 && keys == RUN) {
+        enter(CUBE);
+        return;
+    }
+    if (grounded && !armed && keys == DOWN) {
+        if (railing_room() && height == HIGH && runner_x >= OPENING_DESCENT && runner_x <= OPENING_HIGH_R) {
             descend();
             return;
         }
-        if (scene == OPENING && height == 10 && runner_x <= OPENING_DROP) {
+        if (railing_room() && height == 10 && runner_x <= OPENING_DROP) {
             enter(BRIDGE);
-            return;
-        }
-        if (scene == BRIDGE && !viewed && height == 174 && runner_x <= BRIDGE_HOLOCUBE + 16) {
-            enter(CUBE);
             return;
         }
     }
     ground_motion();
-    if (!rolling && grounded && (keys & UP) && walking != 2) {
-        if (scene >= A1 && stage_climb()) return;
+    if (!armed && !rolling && grounded && (keys & UP) && !(keys & RUN) && walking != 2) {
+        if (scene >= A1) stage_climb();
         if (scene == ARENA && height == 10 && runner_x >= 92 && runner_x <= 128) {
-            grab(104, 92, 2);
-            return;
+            jump_to(104, 92, 2);
         }
         if (scene == ARENA && height == 92 && runner_x <= 64) {
-            grab(40, 174, 2);
-            return;
+            jump_to(40, 174, 2);
         }
         if (scene == BRIDGE && height == 91 && runner_x <= 96) {
-            grab(64, 174, 2);
-            return;
+            jump_to(64, 174, 2);
         }
-        if (scene == LEDGE && height == 10 && !(keys & RIGHT)
+        if (railing_room() && height == 10
             && runner_x + 20 >= LEDGE_GRAB && runner_x <= LEDGE_GRAB + 4) {
-            grab(LEDGE_GRAB, 93, 0);
-            return;
+            jump_to(LEDGE_GRAB, 93, 0);
         }
     }
-    if (!rolling && grounded && !hop_held && (keys & (UP | JUMP))) start_jump();
+    if (jump_mode == CLIMB_JUMP && grounded) start_jump();
+    else if (!armed && !rolling && grounded && !hop_held && (keys & UP)) start_jump();
     grounded = 0;
     if (jump_mode) {
         jump_step();
@@ -473,12 +588,12 @@ static void move(void) {
         fall_start = clock_now;
     }
     if (height == 0 && old_height >= LOW) height = 1;
-    if (height == 0 || height >= 212) {
-        if (velocity < 0 && scene == D1 && fall_base == LOW) travel(D2, 60, HIGH);
-        else if (velocity < 0 && scene == C5 && flag[BELT]) finish_stage();
-        else if (velocity < 0 && scene >= A1) restart_stage();
-        else if (velocity < 0) spawn();
-        else if (scene == BRIDGE) enter(viewed ? LEDGE : CUBE);
+    if (!height) {
+        fall_out();
+        return;
+    }
+    if (height >= 212) {
+        if (scene == BRIDGE) enter(viewed ? LEDGE : CUBE);
         else {
             height = 211;
             velocity = -1;
@@ -488,36 +603,56 @@ static void move(void) {
     if (!jump_mode && !fall_base) velocity = -1;
     if (scene >= A1) {
         if (stage_floor()) return;
-    } else if (scene == OPENING) {
+    } else if (railing_room()) {
         if (runner_x < OPENING_LOW_L && old_height == 10 && height == 10) {
             enter(BRIDGE);
             return;
         }
-        if (runner_x >= OPENING_HIGH_L && runner_x <= OPENING_HIGH_R) land(174);
+        split_floor(OPENING_HIGH_L, OPENING_HIGH_R, OPENING_UPPER_SHELF, HIGH);
         if (runner_x >= OPENING_MID_L && runner_x <= OPENING_MID_R) land(93);
-        if (runner_x >= OPENING_LOW_L && runner_x <= OPENING_LOW_R) land(10);
-    } else if (scene == BRIDGE) {
-        if (runner_x >= BRIDGE_HIGH_L && runner_x <= BRIDGE_HIGH_R) land(174);
-        if (runner_x >= BRIDGE_MID_L && runner_x <= BRIDGE_MID_R) land(91);
-    } else if (scene == LEDGE) {
-        if (runner_x >= LEDGE_EXIT && (height < 60 || old_height == 93)) {
-            enter(ARENA);
+        split_floor(OPENING_LOW_L, OPENING_LOW_R, OPENING_LOWER_SHELF, LOW);
+        if (grounded && runner_x >= LEDGE_EXIT && (height == HIGH || height == LOW) && (keys & RIGHT)) {
+            travel(ARENA, height == LOW ? ARENA_START : 8, height);
             return;
         }
-        if (runner_x >= LEDGE_MID_L && runner_x <= LEDGE_MID_R) land(93);
-        if ((runner_x >= LEDGE_LOW_L && runner_x <= LEDGE_LOW_R) || runner_x >= LEDGE_RIGHT_SHELF) land(10);
+    } else if (scene == BRIDGE) {
+        if ((runner_x >= BRIDGE_HIGH_L && runner_x <= BRIDGE_HIGH_R) ||
+            (runner_x >= BRIDGE_PIT_LEFT && runner_x <= BRIDGE_PIT_RIGHT)) land(HIGH);
+        if (height < HIGH) {
+            if (runner_x < BRIDGE_MID_L) runner_x = BRIDGE_MID_L;
+            if (runner_x > BRIDGE_MID_R) runner_x = BRIDGE_MID_R;
+            land(91);
+        }
     } else {
-        if ((runner_x >= ARENA_HIGH_L && runner_x <= ARENA_HIGH_R) || runner_x >= ARENA_RIGHT_SHELF) land(174);
+        // The pillar spans both lower storeys; the bridge also has a left wall.
+        if (height < HIGH) {
+            if (runner_x > ARENA_LOW_R) runner_x = ARENA_LOW_R;
+            if (height >= MID && runner_x < ARENA_MID_L) runner_x = ARENA_MID_L;
+        }
+        split_floor(ARENA_HIGH_L, ARENA_HIGH_R, ARENA_RIGHT_SHELF, HIGH);
         if (runner_x >= ARENA_MID_L && runner_x <= ARENA_MID_R) land(92);
         if (runner_x >= ARENA_LOW_L && runner_x <= ARENA_LOW_R) land(10);
-        if (runner_x >= ARENA_EXIT && height == 174 && !armor[0] && !armor[1]
-            && !blast[0] && !blast[1]) {
+        if (!runner_x && grounded && (height == LOW || height == HIGH) && (keys & LEFT)) {
+            travel(LEDGE, 224, height);
+            return;
+        }
+        if (runner_x >= ARENA_EXIT && grounded && height == HIGH && (keys & RIGHT)) {
             travel(D1, 8, 174);
             return;
         }
     }
     if (!grounded) {
-        if (jump_mode && height == jump_base && velocity < 0) jump_mode = 0;
+        if (jump_mode && height == jump_base && velocity < 0) {
+            if (scene == ARENA && height == HIGH &&
+                (jump_mode == FORWARD_JUMP || jump_mode == RUN_LEAP)) {
+                climb_x = facing ? ARENA_HIGH_R : ARENA_RIGHT_SHELF;
+                if (distance(climb_x) <= 20) {
+                    jump_mode = GAP_GRAB;
+                    return;
+                }
+            }
+            jump_mode = 0;
+        }
         if (!jump_mode && !fall_base) {
             fall_base = height;
             fall_start = clock_now;
@@ -547,11 +682,11 @@ static void shoot(void) {
         shooting_left = facing;
         if (facing) round_x = runner_x < 12 ? 0 : runner_x - 12;
         else round_x = runner_x > 220 ? 232 : runner_x + 12;
-        round_y = (keys & DOWN) ? height : height + 9;
+        round_y = crouched ? height : height + 9;
         shot_sound();
     }
     if (armed && grounded && !climbing && !rolling && (pose == IDLE || pose == DUCK || (keys & FIRE)))
-        pose = (keys & DOWN) ? SHOOT_LOW : AIM;
+        pose = crouched ? SHOOT_LOW : AIM;
     if (combat_phase || !round_y || cooldown == FIRE_DELAY) return;
     if (shooting_left) round_x -= SHOT_SPEED;
     else round_x += SHOT_SPEED;
@@ -567,8 +702,9 @@ static void shoot(void) {
             if (mutant[i] || deployed[i]) {
                 if (--armor[i]) return;
                 defeated[scene] |= i + 1;
-                blast[i] = BLAST_TICKS;
-                blast_sound();
+                blast[i] = mutant[i] ? 16 : BLAST_TICKS;
+                if (mutant[i]) hit_sound();
+                else blast_sound();
             }
             return;
         }
@@ -580,11 +716,18 @@ static void enemies(void) {
     for (i = 0; i < 2; ++i) {
         u8 floor = enemy_y[i];
         if (blast[i]) {
+            if (mutant[i]) {
+                if (blast[i] == 1) continue;
+                if (blast[i] == 13 || blast[i] == 9)
+                    drone_x[i] += patrol[i] ? -4 : 4;
+            }
             --blast[i];
             continue;
         }
         if (!armor[i]) continue;
-        if (scene >= A1 && !deployed[i] && !(tick & (PATROL_TICKS - 1))) {
+        if (mutant[i]) {
+            patrol[i] = runner_x < drone_x[i] ? 0 : 2;
+        } else if (scene >= A1 && !deployed[i] && !(tick & (PATROL_TICKS - 1))) {
             if (drone_x[i] >= anchor[i] + 8) patrol[i] = 1;
             if (drone_x[i] <= anchor[i] - 8) patrol[i] = 0;
             drone_x[i] += patrol[i] ? -4 : 4;
@@ -642,12 +785,20 @@ static void slide(void) {
 }
 
 static void controls(u8 raw) {
-    if ((raw & ACTION1) && !action_held) armed ^= 1;
+    if (scene >= A1 && (raw & INVENTORY) && !last_extra) inspect_item();
+    last_extra = raw & INVENTORY;
+    if (gun_ticks) --gun_ticks;
+    if ((raw & ACTION1) && !action_held) {
+        armed ^= 1;
+        gun_ticks = 8;
+        crouched = walking = 0;
+    }
     action_held = raw & ACTION1;
-    keys = raw & (RIGHT | LEFT | UP | DOWN | JUMP);
+    keys = raw & (RIGHT | LEFT | UP | DOWN);
     if (raw & ACTION2) keys |= armed ? FIRE : RUN;
+    else used_action = 0;
     if (!(keys & (RIGHT | LEFT | RUN))) walking = 0;
-    if (grounded && !(keys & (UP | JUMP))) hop_held = 0;
+    if (grounded && !(keys & UP)) hop_held = 0;
 }
 
 static void update(void) {
@@ -688,8 +839,7 @@ void play(void) {
         now = game_updates_required;
         if (now == clock_now) continue;
         do {
-            controls(input_history[clock_now]);
-            extra_keys = extra_history[clock_now++];
+            controls(input_history[clock_now++]);
             update();
         } while (!reset_clock && clock_now != now);
         if (!reset_clock) render();

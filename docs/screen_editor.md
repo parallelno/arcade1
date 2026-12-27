@@ -6,6 +6,12 @@ Run `.\make.cmd screen-editor` from the project root, or `.\.venv\env\Scripts\py
 
 Choose a screen at the top. The 26 rooms have 28 configurations: B1 has opening and return versions, B2 has Holocube and lift versions. C1 is the combat arena. The editor starts on D1.
 
+Both B1 views share the same floors. Edit **Upper shelf** and **Lower shelf** in the opening view to set the two right-hand landings. Both lead into C1 and support the return trip at the same height, with or without the Holocube.
+
+In B2's Holocube view, **Pit left** and **Pit right** bound the small upper platform beneath the B1 gap. It must cover every position where the runner can fall through. In C1, the low floor's right edge sets the pillar collision limit on both lower levels. The middle floor's left edge sets the wall at the end of the bridge.
+
+In B2's Holocube view, the middle platform endpoints are solid walls. The separate lift view keeps its left exit to A2.
+
 Toggle **Grid** for 16-pixel squares. The pointer shows native coordinates: X increases to the right; Y is height above the bottom of the 256 by 256 screen. Positions refer to the sprite's bottom-left anchor. X ranges from 0 to 232 in steps of four. Standard floor heights are 10, 92 and 174; early scenes also use 91 or 93.
 
 Select an entry in the list or click its small anchor on the map. The selection turns white. Drag horizontally to snap X to four pixels, or edit the inspector. Use the list for overlapping or hidden handles. Layer checkboxes hide overlays without deleting data.
@@ -14,7 +20,7 @@ Select an entry in the list or click its small anchor on the map. The selection 
 | --- | --- |
 | Green: Platform | Drag either endpoint of an inclusive walkable span. Use Enabled where available to add or remove a floor. The endpoints describe actor positions, not the artwork's pixel edges. |
 | Blue: Exit | Select the left or right link, destination and required departure height. `0` closes it. A return link must be set separately. |
-| Red: Enemy | Add up to two enemies per regular room. Choose Stunbot or Mutant, X (8 to 224) and level. The short line shows patrol extent. |
+| Red: Enemy | Add up to two enemies per regular room. Choose Stunbot or Mutant, X (8 to 224) and level. The short line shows Stunbot patrol extent. Mutants hold their position and face the player. |
 | Yellow: Quest | Add a point, choose its level and action, then set an icon and label. Icon `0` is an invisible trigger. The line shows the 20-pixel activation range on either side. |
 | Purple: Object | Adjust existing scene-specific anchors such as starts, grabs, barriers, mines, mist and sentries. These are not arbitrary new triggers. |
 

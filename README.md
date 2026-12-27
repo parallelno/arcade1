@@ -1,6 +1,6 @@
 # Titan Jungle for Vector 06c
 
-A playable 26-room stage demo built from the supplied map, sprite sheets and gameplay recordings. The 8080 game uses a RAM-disk back buffer, masked sprites and AY playback. It fits on one bootable floppy. Movement is timed against the recordings; collision heights, combat and inventory interactions are simplified for the target.
+A playable 26-room stage demo built from the supplied map, sprite sheets and gameplay recordings. The 8080 game requires two 256 KiB RAM disks (ports `$10` and `$11`) and fits on one bootable floppy. Movement is timed against the recordings; collision heights, combat and inventory interactions are simplified for the target.
 
 ## Quick start on Windows
 
@@ -31,8 +31,15 @@ The rest of the build inputs are tracked. A successful build writes the disk, RO
 
 ## First moves
 
-Walk right to the opening ledge, press Down, then move left on the lower branch and press Down to reach the bridge. Walk left to the Holocube and press Down. Space advances the message. For the lower gap, keep holding Right while pressing Up or Space; Up alone grabs the ledge.
+Walk off the opening cliff to fall onto the middle platform, or press **Down** at the edge to descend to the lower branch. Hold **Up** as you catch the railing or from the branch below its left edge to climb onto the middle platform. To reach the bridge, move left on the lower branch and press **Down**. Walk left to the Holocube, stop and hold **X**. **Space** advances the message. For the lower gap, run with **Right + X**, then press **Up** under the railing.
 
-Use Left/Right to move, Right Alt to run, Up to climb, Down to drop or interact, Tab to fire and I to inspect inventory. See the [route and controls](design/plan.md#route-and-controls) and [documentation index](docs/README.md).
+| Control | Gun holstered | Gun drawn |
+| --- | --- | --- |
+| **Z** (action 1) | Draw gun | Holster gun |
+| **X** (action 2) | Hold while walking to run; hold at rest to interact | Fire |
+| Left / Right | Walk or turn | Walk with gun. When crouched, press forward to roll; tap the opposite direction to turn or hold it to turn and roll. |
+| Up | Jump straight up; hold near a ledge to catch and climb. While running, leap forward. | Stand up |
+| **X + Up** from rest | Jump 60 pixels forward. At either edge of C1's upper gap, hold Up to catch the opposite ledge and climb. | Stand and fire |
+| Down | Crouch, descend or release a ledge | Stay crouched until Up |
 
-In combat, hold Down and tap a direction to roll. For a gun roll, hold Down + Tab first, then tap Left or Right. Keep Down + Tab held to resume crouched fire after the roll, even across a horizontal room exit. Pressing all three keys together instead aims and fires in place.
+Keep **X** held to continue running after releasing the direction. A running leap covers 92 pixels and can catch a nearby ledge; hold Up to climb or press Down to let go. Both the upper and lower paths into the first combat room lead back out on the left. The upper-right exit also works in both directions. Release X between interactions. From D1 onward, tap **Down** at an open ledge to hang or hold it to drop. **Down + X** never passes through a platform. **I** inspects inventory. See the [route and controls](design/plan.md#route-and-controls) and [documentation index](docs/README.md).

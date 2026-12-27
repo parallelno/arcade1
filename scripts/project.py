@@ -9,6 +9,7 @@ BUILD = ROOT / "build"
 STAGES = "A1 D1 A2 C2 D2 E2 F2 A3 B3 C3 D3 E3 F3 A4 B4 C4 D4 E4 F4 A5 B5 C5 D5 B2".split()
 SPECIAL = ["OPENING", "LEDGE", "BRIDGE", "ARENA"]
 LEVELS = (10, 92, 174)
+FORWARD_RISE = (1, 2, 4, 6, 7, 8, 9, 10, 11, 11, 12, 12, 13, 13, 13, 13)
 ICONS = dict(zip("MUTANT ELDER INJURED LIFT ROCK CART SOCKET TELE CASH GUN MINE BEAM CARD ACID".split(),
                  [112, *range(116, 142, 2)]))
 ACTIONS = ("STONE DOOR CARTRIDGE BRIDGE_ON LIFT_ON TELEPORTER RESCUED ID_CARD SWITCH "
@@ -48,7 +49,7 @@ def check_edge(data, name, side, target, y):
 LIMITS = {
     "walk_ticks": (4, 20), "run_rate": (7, 24), "run_ticks": (1, 12), "jump_prepare": (8, 70),
     "leap_ticks": (2, 6),
-    "jump_ticks": (2, 6), "jump_range": (32, 100), "landing_ticks": (1, 100),
+    "jump_ticks": (2, 6), "landing_ticks": (1, 100),
     "fall_ticks": (1, 4), "roll_ticks": (1, 6), "hit_radius": (4, 24),
     "shot_speed": (4, 20), "plasma_speed": (4, 20), "fire_delay": (5, 40),
     "deploy_ticks": (8, 30), "blast_ticks": (3, 30), "patrol_ticks": (2, 16),
@@ -80,13 +81,35 @@ def motion_ticks(values, period, grid=1):
     return samples + [values[-1]]
 
 
+def pull_depths(times):
+    # Align the hands to the lip during the pull, then keep the feet planted.
+    anchors = [0, times[1], times[2], (times[3] + times[4]) // 2,
+               (times[4] + times[5]) // 2, times[5]]
+    depths = [37, 36, 31, 18, 9, 0]
+    samples = []
+    for i, (a, b) in enumerate(zip(anchors, anchors[1:])):
+        samples.extend(motion_ticks(depths[i:i+2], b-a)[:-1])
+    return samples + [0] * (times[-1] - len(samples) + 1)
+
+
+MUTANT_IDLE = [0, 0, 1, 2, 3, 2, 1, 0]
+
+
+def mutant_attack(duration):
+    # Indexed by remaining deployment time on the 8080, including the firing update.
+    cells = [4, 4, 5, 5, 6, 6, 7, 8, 8, 6, 9, 10, 11, 11, 10, 9]
+    return (cells + [6] * duration)[:duration]
+
+
 def animation_header(data):
-    lines = []
+    lines = ["static const u8 forward_rise[] = {" + ",".join(map(str, FORWARD_RISE)) + "};"]
     for key, (lo, hi) in LIMITS.items():
         number(data[key], lo, hi, key)
         lines.append(f"#define {macro(key)} {data[key]}")
     check(data["patrol_ticks"] in (2, 4, 8, 16), "Patrol period must be 2, 4, 8 or 16")
-    check(data["jump_range"] % 4 == 0, "Jump range must be a multiple of four")
+    attack = mutant_attack(data["deploy_ticks"])
+    lines.append("static const u8 mutant_idle[] = {" + ",".join(map(str, MUTANT_IDLE)) + "};")
+    lines.append("static const u8 mutant_attack[] = {0," + ",".join(map(str, reversed(attack))) + "};")
     for key in ("shot_speed", "plasma_speed"):
         check(data[key] % 4 == 0, f"{key}: sprite motion requires four-pixel steps")
     for key, (length, lo, hi) in ARRAYS.items():
@@ -107,14 +130,12 @@ def animation_header(data):
           "Leap distance must start at zero and move forward in four-pixel steps")
     times = data["pull_times"]
     check(times[0] == 0 and sorted(set(times)) == times, "Pull times must increase from zero")
+    lines.append("static const u8 pull_depth[] = {" + ",".join(map(str, pull_depths(times))) + "};")
     # Slots refer to pairs of normal and four-pixel-shifted masked sprites.
-    mapping = list(range(170))
     for key, dest in data["frames"].items():
         src = int(key)
         number(dest, 0, 168, "Frame")
         check(src in range(0, 170, 2) and dest in range(0, 170, 2), "Invalid frame pair")
-        mapping[src:src+2] = [dest, dest+1]
-    lines.append("static const u8 sprite_map[] = {" + ",".join(map(str, mapping)) + "};")
     return "\n".join(lines) + "\n"
 
 
@@ -123,7 +144,7 @@ def screen_headers(data):
     check(set(data) == set(STAGES + SPECIAL), "Expected all game screens")
     for name in SPECIAL + STAGES:
         room = data[name]
-        spans = room["floors"]
+        spans = data["OPENING" if name == "LEDGE" else name]["floors"]
         check(len(spans) == 3, f"{name}: expected three floor rows")
         for level, (start, end) in zip(("LOW", "MID", "HIGH"), spans):
             if start != 255:
@@ -138,6 +159,11 @@ def screen_headers(data):
                   "D1: leave room for a hang (right edges <= 220) and a gap between high shelves")
         if name == "C5":
             check(objects["Pit left"] + 8 <= objects["Pit right"], "C5: leave a gap between pit edges")
+        if name == "BRIDGE":
+            opening = data["OPENING"]
+            check(spans[2][1] < objects["Pit left"] <= opening["floors"][0][1] + 4
+                  and objects["Pit right"] >= opening["objects"]["Lower shelf"] - 4,
+                  "B2: the upper landing must cover the B1 pit")
         for key, x in objects.items():
             number(x, 0, 232, name)
             if key in ("Mist", "Grab"):
@@ -171,6 +197,12 @@ def screen_headers(data):
         check(icons <= limit, f"{name}: maximum {limit} quest icons; use 0 for invisible triggers")
     check_edge(data, "E3", 1, "F3", 174)
     check_edge(data, "F3", 0, "E3", 174)
+    for y, shelf in ((10, "Lower shelf"), (174, "Upper shelf")):
+        check(data["OPENING"]["objects"][shelf] <= min(224, data["LEDGE"]["objects"]["Exit"]),
+              f"B1: {shelf} must support the C1 crossing")
+        entry = data["ARENA"]["objects"]["Start"] if y == 10 else 8
+        check(supported(data, "ARENA", 0, y) and supported(data, "ARENA", entry, y),
+              f"C1: missing left entrance at height {y}")
     result = {"screens.h": "\n".join(definitions) + "\n"}
     for key, tag, rows in (("rooms", "Room", rooms), ("encounters", "Enemy", enemies),
                            ("points", "Point", points)):

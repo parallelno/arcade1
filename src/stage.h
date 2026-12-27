@@ -3,7 +3,7 @@ enum { LOW = 10, MID = 92, HIGH = 174 };
 enum { STONE = 1, DOOR, CARTRIDGE, CHARGED, BRIDGE_ON, LIFT_ON, TELEPORTER,
        RESCUED, ID_CARD, SWITCH, HUNDRED, KEY, FIFTY, FIVE_HUNDRED, UNLOCKED,
        BELT, SENSOR, EAST_LIFT, FLAGS };
-static u8 flag[FLAGS], entry_x, entry_y, last_extra, item_index, lift_y, mine_time;
+static u8 flag[FLAGS], last_extra, item_index, lift_y, mine_time;
 static u8 drop_limit;
 static u8 saved[FLAGS], saved_enemies[ROOM_COUNT];
 u8 checkpoint;
@@ -158,7 +158,7 @@ static void ride(u8 destination) {
 static void finish_stage(void) {
     for (u8 i = 0; i < FLAGS; ++i) flag[i] = 0;
     for (u8 i = 0; i < ROOM_COUNT; ++i) defeated[i] = 0;
-    checkpoint = viewed = item_index = armed = 0;
+    checkpoint = viewed = item_index = armed = crouched = 0;
     enter(OPENING);
 }
 
@@ -238,61 +238,69 @@ static void use_point(void) {
 }
 
 static u8 interact(void) {
-    u8 extra = extra_keys;
-    u8 pressed = extra & ~last_extra;
-    last_extra = extra;
-    if (pressed & 2) inspect_item();
     if (!grounded) return 0;
-    if ((pressed & 4) && active) {
+    if (!armed && !used_action && keys == RUN && walking != 2 && active) {
+        used_action = 1;
         use_point();
         return 1;
     }
-    if (scene == D1 && !armed && (keys & DOWN) && !(keys & (FIRE | LEFT | RIGHT | JUMP))) {
-        if (height == HIGH && runner_x + 8 >= D1_HIGH_R && runner_x <= D1_HIGH_R) {
-            grab(D1_HIGH_R, HIGH, 2);
-            return 1;
-        }
-        if (height == MID && runner_x + 8 >= D1_MID_R) {
-            grab(D1_MID_R, MID, 2);
-            return 1;
-        }
+    if (armed || keys != DOWN || height == LOW) return 0;
+    if (scene == A4 && (height == MID || !flag[UNLOCKED])) return 0;
+    if (scene == D2 && !flag[DOOR]) return 0;
+    u8 left = height == HIGH ? room->high : room->mid;
+    u8 right = height == HIGH ? room->end_high : room->end_mid;
+    if (scene == D1 && runner_x >= D1_RIGHT_SHELF && height == HIGH) {
+        left = D1_RIGHT_SHELF;
+        right = 232;
     }
-    if ((keys & (DOWN | JUMP)) == (DOWN | JUMP) && height > LOW) {
-        if (scene == D2 && height == HIGH && !flag[DOOR]) { notice("STONE"); return 1; }
-        if (scene == A4 && height == MID) { notice("CARD LOCK"); return 1; }
-        if (scene == A4 && !flag[UNLOCKED]) { notice("KEY LOCK"); return 1; }
-        grounded = 0;
-        height -= 2;
-        velocity = -2;
-        pose = FALL;
-        hop_held = 1;
-        return 1;
-    }
-    return 0;
+    if (right <= 220 && distance(right) <= 8) grab(right, height, 2);
+    else if (left >= 8 && distance(left) <= 8 && !(scene == D1 && height == MID))
+        grab(left, height, 0);
+    else return 0;
+    return 1;
 }
 
-static u8 stage_climb(void) {
+static u8 railing_room(void) {
+    return scene == OPENING || scene == LEDGE;
+}
+
+static void catch_ledge(void) {
+    // Only catch the facing lip within reach at the top of a running leap.
+    u8 lip;
+    if (railing_room() && jump_base == LOW && !facing) lip = LEDGE_GRAB;
+    else if (scene == ARENA && facing) lip = jump_base == LOW ? 104 : 40;
+    else if (scene >= A1) {
+        if (scene == E2 && !flag[EAST_LIFT]) return;
+        if (scene == A4 && jump_base == LOW) return;
+        if (jump_base == LOW) lip = facing ? room->end_mid : room->mid;
+        else if (scene == D1 && !facing) lip = D1_RIGHT_SHELF;
+        else lip = facing ? room->end_high : room->high;
+    } else return;
+    if (lip < 8 || lip > 220) return;
+    if (distance(facing ? lip + 12 : lip - 8) <= 8)
+        grab(lip, railing_room() ? 93 : jump_base + 82, facing);
+}
+
+static void stage_climb(void) {
     u8 start = room->mid, end = room->end_mid;
-    if (keys & RIGHT || height == HIGH) return 0;
+    if (keys & RIGHT || height == HIGH) return;
     if (height == MID) {
         if (scene == D1) {
-            if (runner_x <= D1_HIGH_R + 28) grab(D1_HIGH_R, HIGH, 2);
-            else if (runner_x + 24 >= D1_RIGHT_SHELF) grab(D1_RIGHT_SHELF, HIGH, 0);
-            else return 0;
-            return 1;
+            if (runner_x <= D1_HIGH_R + 28) jump_to(D1_HIGH_R, HIGH, 2);
+            else if (runner_x + 24 >= D1_RIGHT_SHELF) jump_to(D1_RIGHT_SHELF, HIGH, 0);
+            return;
         }
         start = room->high;
         end = room->end_high;
     }
-    if (start == 255 || runner_x + 48 < start || runner_x > end + 48) return 0;
-    if (scene == E2 && !flag[EAST_LIFT]) return 0;
-    if (scene == A4 && height == LOW) return 0;
+    if (start == 255 || runner_x + 48 < start || runner_x > end + 48) return;
+    if (scene == E2 && !flag[EAST_LIFT]) return;
+    if (scene == A4 && height == LOW) return;
     u8 x = runner_x;
     if (x < start) x = start;
     if (x > end) x = end;
     if (x < 8) x = 8;
-    grab(x, height + 82, 0);
-    return 1;
+    jump_to(x, height + 82, 0);
 }
 
 static void barriers(void) {
@@ -364,7 +372,7 @@ static u8 stage_floor(void) {
             notice("CREDITS");
             return 1;
         }
-        cross_edge(room->left, 224);
+        cross_edge(room->left, room->left == ARENA ? 220 : 224);
         return 1;
     }
     if (runner_x == 232 && room->right && height == room->right_y && (keys & RIGHT)) {

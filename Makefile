@@ -9,7 +9,7 @@ FLAGS := -D STACK_MAIN_PROGRAM_ADDR=0x7ffe -f obj
 SCENES := BRIDGE LEDGE ARENA OPEN CUBE REPLAY HELLO CONRAD TIME IAN WATCH
 SCENES += A1 D1 A2 C2 D2 E2 F2 A3 B3 C3 D3 E3 F3 A4 B4 C4 D4 E4 F4 A5 B5 C5 D5
 SHEETS := $(addprefix build/,$(addsuffix .BIN,POSES ACTIONS EFFECTS ROLL WORLD RUN))
-ACTORS := $(addprefix build/ACT,$(addsuffix .BIN,0 1 2 3 4 5))
+ACTORS := $(addprefix build/ACT,$(addsuffix .BIN,0 1 2 3 4 5 6 7 8 9 10 11))
 ASSETS := $(addprefix build/,$(addsuffix .BIN,$(SCENES) MUSIC))
 RAW := $(addprefix build/,$(addsuffix .raw,$(SCENES) MUSIC))
 CLANG := $(TOOLS)/v6clang/bin/clang.exe
@@ -29,7 +29,7 @@ $(REF)\ gameplay.mp4:
 	@echo Missing local gameplay recording. See "Required local recording" in README.md. 1>&2
 	@exit /b 1
 
-$(SHEETS) $(ASSETS) $(RAW) build/sfx.asm build/world.asm &: src/assets.py ref/gameplay01.mp4 $(REF)\ gameplay.mp4 \
+$(SHEETS) $(ASSETS) $(RAW) build/sfx.asm build/world.asm &: src/assets.py src/mutant.png ref/gameplay01.mp4 $(REF)\ gameplay.mp4 \
     $(REF)\ jump\ and\ fall.mp4 \
     $(REF)\ Playable\ Characters.png $(REF)\ Enemies\ -\ Small\ Robot.png \
     $(REF)\ Levels\ -\ Stage\ 01_\ Titan\ Jungle.png $(REF)\ Miscellaneous\ -\ Font.png \
@@ -39,7 +39,7 @@ $(SHEETS) $(ASSETS) $(RAW) build/sfx.asm build/world.asm &: src/assets.py ref/ga
 build/v6.o: Makefile $(ASM) $(GEL)/v6.asm $(ENGINE) | build
 	"$(ASM)" "$(GEL)/v6.asm" -I "$(GEL)" $(FLAGS) -D V6_FDD=1 -D V6_CONTROLS=1 -D V6_MUSIC=1 -D V6_INTERRUPTIONS=1 -D V6_CHARS=1 -D V6_HERO=0 -D V6_ROOMS=0 -D V6_VFX=0 -o build\v6.o
 
-$(ACTORS) build/sprites.asm &: src/pack.py $(SHEETS) src/animation.json | build
+$(ACTORS) build/sprites.asm build/motion.h build/MOTION.raw &: src/pack.py src/mutant.png $(SHEETS) src/animation.json | build
 	"$(PYTHON)" src\pack.py
 
 build/main.o: src/main.asm src/compose.asm Makefile $(ASM) $(GEL)/v6.asm $(ENGINE) $(ASSETS) $(ACTORS) build/sprites.asm build/sfx.asm build/world.asm | build
@@ -48,7 +48,7 @@ build/main.o: src/main.asm src/compose.asm Makefile $(ASM) $(GEL)/v6.asm $(ENGIN
 $(DATA) &: src/animation.json src/screens.json scripts/project.py | build
 	"$(PYTHON)" scripts\project.py
 
-build/game.o: src/game.c src/stage.h Makefile $(CLANG) $(DATA) | build
+build/game.o: src/game.c src/stage.h Makefile $(CLANG) $(DATA) build/motion.h | build
 	"$(CLANG)" $(TARGET) -I. -ffreestanding -Os -fno-inline-functions -Wall -Wextra -Werror -c src\game.c -o build\game.o
 
 build/arcade.rom build/arcade.map &: build/main.o build/game.o build/v6.o
@@ -62,13 +62,13 @@ run: all
 	"$(PYTHON)" -c "import json,pathlib; pathlib.Path('build/settings.json').write_text(json.dumps(dict(bootPath='boot/boots.bin')))"
 	cd /d "$(subst /,\,$(DEV))" && devector.exe -settingsPath "$(subst /,\,$(CURDIR))\build\settings.json" -path "$(subst /,\,$(CURDIR))\build\arcade.fdd"
 
-test: all $(RAW)
+test: all $(RAW) build/MOTION.raw
 	"$(PYTHON)" src\test.py
 
-test-editors: $(SHEETS) $(RAW)
+test-editors: $(SHEETS) $(RAW) build/MOTION.raw build/motion.h
 	"$(PYTHON)" -B scripts\test_editors.py
 
-anim-editor: $(SHEETS) $(RAW)
+anim-editor: $(SHEETS) $(RAW) build/MOTION.raw build/motion.h
 	"$(PYTHON)" -B scripts\anim_editor.py
 
 screen-editor: $(SHEETS) $(RAW)

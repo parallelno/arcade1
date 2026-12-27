@@ -27,22 +27,36 @@ compare_slot:
             jz compare_next
             lxi h, frames
             dad b
+            dad b
             mov a, m
+            inx h
+            push h
             lxi h, old_frames
             dad b
+            dad b
+            cmp m
+            inx h
+            mov a, m
+            pop h
+            jnz changed_slot
             cmp m
             jz compare_next
 changed_slot:
             push d
             lxi h, old_frames
             dad b
+            dad b
+            mov a, m
+            inx h
+            push psw
             mov a, m
             mvi m, 255
             mov h, a
+            pop psw
+            mov l, a
             mov a, d
             ora a
             jz new_slot
-            mov a, h
             call sprite_size
             push h
             push b
@@ -81,7 +95,8 @@ draw_slot:
             ora a
             jz draw_next
             push b
-            lxi h, old_frames
+            lxi h, old_frames + 1
+            dad b
             dad b
             mov a, m
             push psw
@@ -102,11 +117,21 @@ redraw:
             push b
             lxi h, frames
             dad b
+            dad b
             mov a, m
-            sta sprite_index
+            inx h
+            mov h, m
+            mov l, a
+            shld sprite_index
+            push h
             lxi h, old_frames
             dad b
+            dad b
             mov m, a
+            inx h
+            lda sprite_index + 1
+            mov m, a
+            pop h
             call draw_actor
 draw_skip:
             pop b
@@ -142,7 +167,11 @@ present_slot:
             jz removed_slot
             lxi h, frames
             dad b
+            dad b
             mov a, m
+            inx h
+            mov h, m
+            mov l, a
             call sprite_size
             shld new_size
             xchg
@@ -221,16 +250,21 @@ span_empty:
             ret
 
 sprite_size:
-            mov l, a
-            mvi h, 0
+            dad h
             dad h
             push d
-            lxi d, sprite_sizes
+            lxi d, sprite_table + 3
             dad d
             mov a, m
-            inx h
-            mov h, m
+            ani 63
+            mov d, m
             mov l, a
+            mov a, d
+            rlc
+            rlc
+            ani 3
+            inr a
+            mov h, a
             pop d
             ret
 set_size:
@@ -287,4 +321,4 @@ new_size:    .word 0
 union_left:  .byte 0
 columns:     .byte 0
 rows:        .byte 0
-old_frames:  .storage 11
+old_frames:  .storage 22

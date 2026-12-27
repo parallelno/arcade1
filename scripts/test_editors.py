@@ -9,8 +9,8 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QSpinBox
 
-from anim_editor import AnimationEditor
-from editor import sprite, style
+from anim_editor import MOTION, AnimationEditor
+from editor import motion_sprite, sprite, style
 from project import load, screen_headers
 from screen_editor import ScreenEditor
 
@@ -43,7 +43,10 @@ class EditorTests(unittest.TestCase):
                 w.clip.setCurrentIndex(clip)
                 for t in range(w.slider.maximum() + 1):
                     slot, _, _ = w.sample(t)
-                    self.assertIn(slot, range(0, 170, 2))
+                    if slot >= MOTION["WALK_BETWEEN"]:
+                        self.assertFalse(motion_sprite(slot - MOTION["WALK_BETWEEN"]).isNull())
+                    else:
+                        self.assertIn(slot, range(0, 170, 2))
                 w.slider.setValue(w.slider.maximum())
                 w.canvas.grab()
         w.entity.setCurrentText("Runner")
@@ -59,6 +62,25 @@ class EditorTests(unittest.TestCase):
         saved = json.loads(w.path.read_bytes())
         self.assertEqual(saved["walk_ticks"], 12)
         self.assertEqual(saved["frames"]["4"], 8)
+
+    def test_armed_waist_alignment(self):
+        w = self.open_window(AnimationEditor)
+        w.clip.setCurrentText("Gun walk")
+        slots = {w.sample(t)[0] for t in range(w.slider.maximum() + 1)}
+        self.assertEqual(len(slots), 8)
+        for facing in (0, 2):
+            poses = []
+            for slot in slots:
+                slot += facing
+                walk = motion_sprite(slot - MOTION["WALK_BETWEEN"])
+                pose = walk.copy(2 if (slot - MOTION["GUN_WALK"]) & 4 else 0, 0, 20, 44)
+                self.assertNotIn(pose, poses)
+                poses.append(pose)
+                # At least three columns must connect the belt to the legs.
+                for y in range(20, 26):
+                    overlap = sum(pose.pixelColor(x, y).alpha() > 0 and
+                                  pose.pixelColor(x, y+1).alpha() > 0 for x in range(20))
+                    self.assertGreaterEqual(overlap, 3, (slot, y))
 
     def test_rooms_drag_and_quest(self):
         w = self.open_window(ScreenEditor)

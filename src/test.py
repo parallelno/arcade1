@@ -15,25 +15,28 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 TOOLS = ROOT / "tools" / "local"
 EMULATOR = TOOLS / "v6emul" / "v6emul.exe"
+Z, X = 0x5A, 0x58
 symbols = {name: int(addr, 16) for addr, name in re.findall(
     r"^\s*([0-9a-f]+)\s+\w+\s+\w+\s+\d+\s+(\w+)\s*$",
     (BUILD / "arcade.map").read_text(), re.M)}
+motion = {name: int(base) for name, base in re.findall(
+    r"#define (\w+) (\d+)", (BUILD / "motion.h").read_text())}
 
 
 def check_running_jump():
-    # Walk off the opening, leave the bridge and jump under the grab point.
-    route = "21,AR:1.5,AD:.2,3.5,AL:2,6,AL:1.32,AD:.2,45,AU:.2,6,AR:1.33,"
+    # Walk off the opening, leave the bridge and run under the grab point.
+    route = "32,AR:1.5,AD:.2,3.5,AL:2,6,AL:1.32,X:.2,45,AU:.2,6,AR:1.33,[AR,X]:.08,"
     fields = ("scene", "ready", "grounded", "runner_x", "height")
     start = min(symbols[name] for name in fields) & ~15
     end = max(symbols[name] for name in fields) + 1
-    for jump in ("[AR,AU]:.84", "[AR,Tab]:.12,AR:.72"):
+    for jump in ("[AR,X,AU]:.84", "[AR,X,AU]:.12,AR:.72"):
         output = subprocess.check_output([
             EMULATOR, "--rom", BUILD / "arcade.rom", "--fdd", BUILD / "arcade.fdd",
             "--keystrokes", route + jump + ",.25", "--dump-memory", str(start), str(end)
         ], text=True)
         data = bytes.fromhex(" ".join(re.findall(r"^[\dA-F]{4}: (.*)$", output, re.M)))
         scene, ready, grounded, x, y = (data[symbols[name] - start] for name in fields)
-        assert (scene, ready, grounded, y) == (1, 1, 1, 10) and 184 <= x < 228, (jump, output)
+        assert (scene, ready, grounded, y) == (1, 1, 1, 10) and 184 <= x < 228, (jump, scene, ready, grounded, x, y)
 
 
 def check(sock):
@@ -82,9 +85,9 @@ def check(sock):
 
         def arm(enabled):
             if value("armed") != enabled:
-                key(0x20, True)
+                key(Z, True)
                 until("armed", lambda n: n == enabled)
-                key(0x20, False)
+                key(Z, False)
                 until("action_held", lambda n: not n)
 
         def check_room(name):
@@ -103,8 +106,8 @@ def check(sock):
             positions = memory(symbols["previous"], 22)
             if positions != memory(symbols["current"], 22):
                 return None
-            poses = memory(symbols["old_frames"], 11)
-            requested = memory(symbols["frames"], 11)
+            poses = struct.unpack("<11H", memory(symbols["old_frames"], 22))
+            requested = struct.unpack("<11H", memory(symbols["frames"], 22))
             screen = memory(0x8000, 32768)
             if screen != memory(0x68000, 32768):
                 return None
@@ -116,19 +119,23 @@ def check(sock):
                 if index != requested[i]:
                     return None
                 # Recompose from the editor sheets, not the packed column streams.
-                shift = 2 if index >= 170 else 0
-                if index >= 186:
-                    index -= 186 - 142
-                elif index >= 170:
-                    index -= 170 - 4
-                for base, sheet in [(142, "RUN"), (112, "WORLD"), (90, "ROLL"),
-                                    (56, "EFFECTS"), (28, "ACTIONS"), (0, "POSES")]:
-                    if index >= base:
-                        break
-                if 86 <= index < 90:
-                    base, sheet = (58, "POSES") if index < 88 else (60, "ACTIONS")
-                data = (BUILD / f"{sheet}.BIN").read_bytes()
-                raw = np.frombuffer(data, np.uint8, 1056, (index - base) * 1056).reshape(4, 3, 44, 2)
+                shift = 2 if 170 <= index < 210 else 0
+                if index >= motion["WALK_BETWEEN"]:
+                    data = (BUILD / "MOTION.raw").read_bytes()
+                    raw = np.frombuffer(data, np.uint8, 1408, (index - motion["WALK_BETWEEN"]) * 1408).reshape(4, 4, 44, 2)
+                else:
+                    if index >= 186:
+                        index -= 186 - 142
+                    elif index >= 170:
+                        index -= 170 - 4
+                    for base, sheet in [(142, "RUN"), (112, "WORLD"), (90, "ROLL"),
+                                        (56, "EFFECTS"), (28, "ACTIONS"), (0, "POSES")]:
+                        if index >= base:
+                            break
+                    if 86 <= index < 90:
+                        base, sheet = (58, "POSES") if index < 88 else (60, "ACTIONS")
+                    data = (BUILD / f"{sheet}.BIN").read_bytes()
+                    raw = np.frombuffer(data, np.uint8, 1056, (index - base) * 1056).reshape(4, 3, 44, 2)
                 mask, ink = np.unpackbits(raw, axis=1).transpose(3, 0, 1, 2)
                 bottom = int(np.nonzero(mask[0] == 0)[1].min())
                 if bottom & 1 and (mask[0, :, -1] == 0).any():
@@ -162,34 +169,107 @@ def check(sock):
         key(0x70, False)
         key(0x71, False)
         request(6)
-        for filled in range(0, 15, 2):
-            for _ in range(120):
+        for filled in range(0, 27, 2):
+            for _ in range(180):
                 run(1)
-                strip = memory(0xE880, 16 * 256)[::256]
-                if strip == b"\x01" + b"\xff" * filled + bytes(14 - filled) + b"\x80":
+                strip = memory(0xE280, 28 * 256)[::256]
+                if strip == b"\x01" + b"\xff" * filled + bytes(26 - filled) + b"\x80":
+                    bar = memory(0xE27B, 28 * 256)
+                    border = b"\x01" + b"\xff" * 26 + b"\x80"
+                    assert bar[0::256] == bar[9::256] == border, "protruding bar corners"
+                    assert all(bar[row::256] == strip for row in range(1, 9)), "uneven bar fill"
                     break
             else:
                 raise AssertionError(("loading bar", filled, strip))
         wait_room(3)
         check_room("OPEN")
+        opening = (BUILD / "OPEN.raw").read_bytes()
+        ledge = (BUILD / "LEDGE.raw").read_bytes()
+        for col in range(32 * 4):
+            if col % 32 not in (29, 30):  # Only the inventory icon differs.
+                span = slice(col * 256, (col + 1) * 256)
+                assert opening[span] == ledge[span], ("opening overlay", col)
         capture("start.png")
+        for code in (0x09, 0x20, 0xA5):
+            tap(code)
+        assert not value("armed") and not value("jump_mode") and not value("walking")
+        key(Z, True)
+        drawn = set()
+        for _ in range(16):
+            run(1)
+            drawn.add(check_pixels("OPEN"))
+        assert value("armed") and value("pose") == 7
+        assert any(i is not None and motion["DRAW_GUN"] <= i < motion["TOUCHDOWN"] for i in drawn)
+        key(Z, False)
+        until("action_held", lambda n: not n)
+        arm(False)
+        run(12)
         key(0x27, True)
-        key(0xA5, True)
+        key(X, True)
         shifts = set()
         for _ in range(24):
             run(1)
             index = check_pixels("OPEN")
             if index is not None:
-                shifts.add((index & 1) * 4 + (2 if index >= 170 else 0))
+                base = motion["RUN_BETWEEN"]
+                half = (index - base) & 4 if index >= base else index >= 170
+                shifts.add((index & 1) * 4 + (2 if half else 0))
         assert shifts == {0, 2, 4, 6}, shifts
-        key(0xA5, False)
+        key(X, False)
         until("runner_x", lambda x: x >= 76)
         key(0x27, False)
         tap(0x28)
         until("height", lambda y: y == 49)
         run(4)
         capture("catch.png")
-        until("height", lambda y: y == 10)
+        # Catch the scripted descent, then climb again from the lower branch.
+        for start_height in (49, 10):
+            assert value("height") == start_height
+            key(0x26, True)
+            if start_height == 10:
+                until("jump_mode", bool)
+                assert value("height") == 10 and not value("climbing")
+                until("height", lambda y: y > 10)
+                assert value("height") < 30 and not value("climbing")
+                until("height", lambda y: y >= 40)
+                assert value("height") < 56 and not value("climbing")
+            until("climbing", bool)
+            # The final three poses must stand up on the lip, not slide a
+            # single clipped vault sprite upward through the platform.
+            finish = set()
+            for stage in (7, 8, 9):
+                until("climbing", lambda n: n == stage)
+                run(5)
+                assert (value("runner_x"), value("height")) == (100, 93)
+                index = check_pixels("OPEN")
+                assert index is not None
+                finish.add(index)
+            assert len(finish) == 3, finish
+            until("climbing", lambda n: not n)
+            key(0x26, False)
+            assert (value("runner_x"), value("height")) == (100, 93)
+            key(0x25, True)
+            until("runner_x", lambda x: x < 88)
+            key(0x25, False)
+            until("height", lambda y: y == 10)
+        # Before picking up the cube, the right-hand landing is still low.
+        for direction in (0x27, 0x25):
+            key(direction, True)
+            key(X, True)
+            until("walking", lambda n: n == 2)
+            key(0x26, True)
+            until("jump_mode", lambda n: n == 4)
+            key(0x26, False)
+            key(direction, False)
+            key(X, False)
+            until("grounded", bool)
+            assert value("height") == 10 and not value("viewed")
+            if direction == 0x27:
+                assert value("runner_x") >= 176
+                key(0x27, True)
+                until("runner_x", lambda x: x >= 196)
+                key(0x27, False)
+                run(5)
         key(0x25, True)
         until("runner_x", lambda x: x <= 64)
         key(0x25, False)
@@ -202,10 +282,12 @@ def check(sock):
         capture("bridge.png")
         check_room("BRIDGE")
         assert not value("setting_music")
-        tap(0x28)
+        buffers = memory(0x58000, 32768), memory(0x68000, 32768)
+        tap(X)
         wait_room(4)
         capture("pickup.png")
         assert memory(0x8000, 32768) == (BUILD / "CUBE.raw").read_bytes()
+        assert buffers == (memory(0x58000, 32768), memory(0x68000, 32768))
         run(78)
         assert value("scene") == 4
         until("scene", lambda n: n == 5, 24)
@@ -214,7 +296,10 @@ def check(sock):
         def check_assets():
             for name, addr in [("MUSIC", 0x78EE0), ("ACT0", 0x88000),
                                ("ACT1", 0x7A000), ("ACT2", 0x50400),
-                               ("ACT3", 0x60400), ("ACT4", 0x70400), ("ACT5", 0x80400)]:
+                               ("ACT3", 0x60400), ("ACT4", 0x70400), ("ACT5", 0x80400),
+                               ("ACT6", 0x10400), ("ACT7", 0x20400),
+                               ("ACT8", 0x30400), ("ACT9", 0x40400),
+                               ("ACT10", 0x18000), ("ACT11", 0x28000)]:
                 blob = (BUILD / f"{name}.BIN").read_bytes()
                 assert memory(addr, len(blob)) == blob, name
 
@@ -247,6 +332,7 @@ def check(sock):
             key(0x20, False)
             run(4)
             assert memory(0x8000, 32768) == (BUILD / f"{name}.raw").read_bytes()
+            assert buffers == (memory(0x58000, 32768), memory(0x68000, 32768))
             frame().save(BUILD / f"{name}.png")
         tap(0x20)
         wait_room(0)
@@ -265,16 +351,51 @@ def check(sock):
         capture("ledge.png")
         check_room("LEDGE")
         assert value("height") == 10
+        # Walking + Up must jump in place, not clear the gap without X.
+        for direction in (0x27, 0x25):
+            key(direction, True)
+            until("walking", lambda n: n == 1)
+            start_x = value("runner_x")
+            key(0x26, True)
+            until("jump_mode", bool)
+            key(0x26, False)
+            key(direction, False)
+            until("height", lambda y: y > 10)
+            until("grounded", bool)
+            assert value("runner_x") == start_x, ("walking leap", start_x, value("runner_x"))
+            run(4)
+        # Start far enough left that the leap apex reaches the railing.
+        key(0x25, True)
+        until("runner_x", lambda x: x == 56)
+        key(0x25, False)
+        run(4)
+        key(0x27, True)
+        key(X, True)
+        until("walking", lambda n: n == 2)
+        key(0x26, True)
+        until("jump_mode", lambda n: n == 4)
+        key(0x27, False)
+        key(X, False)
+        key(0x26, False)
+        until("climbing", bool, 55)
+        assert (value("runner_x"), value("height")) == (92, 56)
+        tap(0x28)
+        until("grounded", bool)
+        key(0x25, True)
+        until("runner_x", lambda x: x == 64)
+        key(0x25, False)
+        run(8)
+        check_room("LEDGE")
         # At 30 Hz both jumps in the reference take 21 frames in the air.
         # Test a tap and held input; neither should repeat before release.
         for hold in (6, 120):
-            key(0x09, True)
+            key(0x26, True)
             heights = []
             for n in range(120):
                 run(1)
                 heights.append(value("height"))
                 if n + 1 == hold:
-                    key(0x09, False)
+                    key(0x26, False)
                 if hold == 6 and n == 52:
                     capture("apex.png")
             airborne = [n for n, h in enumerate(heights) if h > 10]
@@ -298,11 +419,15 @@ def check(sock):
             if value("runner_x") >= 124:
                 break
         assert 124 <= value("runner_x") <= 136
-        key(0xA5, True)
+        key(X, True)
         until("walking", lambda n: n == 2)
         key(0x27, False)
+        run(4)
+        assert value("walking") == 2 and not value("jump_mode")
+        key(0x26, True)
         until("jump_mode", lambda n: n == 4)
-        key(0xA5, False)
+        key(0x26, False)
+        key(X, False)
         leap_x = value("runner_x")
         heights = []
         for _ in range(60):
@@ -318,6 +443,16 @@ def check(sock):
         key(0x27, False)
         wait_room(2)
         capture("arena.png")
+        key(0x25, True)
+        until("scene", lambda s: s == 1)
+        key(0x25, False)
+        wait_room(1)
+        assert value("height") == 10 and value("runner_x") == 224
+        key(0x27, True)
+        until("scene", lambda s: s == 2)
+        key(0x27, False)
+        wait_room(2)
+        assert value("height") == 10
         until("deployed", lambda n: n > 0)
         run(6)
         capture("stunbot.png")
@@ -334,14 +469,14 @@ def check(sock):
         assert memory(0x58000, 32768) == (BUILD / "ARENA.raw").read_bytes()
         until("ready", lambda n: n == 0, 650)
         wait_room(2)
-        key(0x20, True)
+        key(Z, True)
         run(18)
         assert value("armed") and value("pose") == 7 and not value("round_y")
-        key(0x20, False)
+        key(Z, False)
         key(0x28, True)
         until("deployed", lambda n: n > 0)
         until("deployed", lambda n: n == 0)
-        key(0xA5, True)
+        key(X, True)
         until("round_y", bool)
         assert value("round_y") == 10
         until("round_y", lambda y: y == 0)
@@ -349,12 +484,20 @@ def check(sock):
         run(6)
         capture("fire.png")
         until("armor", lambda hp: hp == 0)
-        key(0xA5, False)
+        key(X, False)
         key(0x28, False)
         assert value("health") == 4
         roll_x = value("runner_x")
-        key(0x28, True)
+        run(4)
+        assert value("crouched") and value("pose") == 8
+        tap(0x25)
+        run(4)
+        assert not value("rolling") and value("runner_x") == roll_x
+        assert int.from_bytes(memory(symbols["frames"], 2), "little") == motion["GUN_LOW"] + 2
         key(0x27, True)
+        run(6)
+        assert not value("rolling") and value("runner_x") == roll_x
+        assert int.from_bytes(memory(symbols["frames"], 2), "little") == motion["GUN_LOW"]
         until("rolling", lambda n: n == 3)
         key(0x28, False)
         key(0x27, False)
@@ -362,9 +505,28 @@ def check(sock):
         capture("roll.png")
         until("rolling", lambda n: n == 0)
         assert value("runner_x") == roll_x + 20
+        tap(0x26)
+        assert not value("crouched") and value("grounded")
         key(0x27, True)
+        until("walking", bool)
+        run(6)
+        assert motion["GUN_WALK"] <= int.from_bytes(memory(symbols["frames"], 2), "little") < motion["DRAW_GUN"]
         until("runner_x", lambda x: x >= 104, 280)
         key(0x27, False)
+        arm(False)
+        key(0x27, True)
+        key(X, True)
+        run(55)
+        assert value("runner_x") == 140 and value("height") == 10, "walked through arena pillar"
+        tap(0x26)
+        until("grounded", bool)
+        assert value("runner_x") == 140, "jumped through arena pillar"
+        key(0x27, False)
+        key(X, False)
+        key(0x25, True)
+        until("runner_x", lambda x: x <= 108)
+        key(0x25, False)
+        run(4)
         key(0x26, True)
         until("climbing", lambda n: n > 0)
         until("climbing", lambda n: n == 0)
@@ -380,21 +542,71 @@ def check(sock):
         key(0x27, True)
         until("runner_x", lambda x: x >= 44)
         key(0x27, False)
+        arm(True)
         key(0x28, True)
-        key(0xA5, True)
+        key(X, True)
         symbols["upper_armor"] = symbols["armor"] + 1
         until("upper_armor", lambda hp: hp == 0)
-        key(0xA5, False)
+        key(X, False)
         key(0x28, False)
         arm(False)
+        key(0x25, True)
+        until("scene", lambda s: s == 1)
+        key(0x25, False)
+        wait_room(1)
+        assert value("height") == 174 and value("runner_x") == 224
         key(0x27, True)
-        tap(0x09)
-        until("climbing", lambda n: n == 1)
-        run(8)
-        capture("grab.png")
-        key(0x26, True)
-        until("climbing", lambda n: n == 0)
-        key(0x26, False)
+        until("scene", lambda s: s == 2)
+        key(0x27, False)
+        wait_room(2)
+        assert value("height") == 174 and memory(symbols["armor"], 2) == bytes(2)
+        def approach(x):
+            direction = 0x27 if value("runner_x") < x else 0x25
+            key(direction, True)
+            until("runner_x", lambda n: n == x)
+            key(direction, False)
+            run(5)
+
+        for direction, start, end in [(0x27, 44, 140), (0x25, 144, 48)]:
+            approach(start)
+            key(direction, True)
+            key(X, True)
+            until("walking", lambda n: n == 2)
+            key(0x26, True)
+            until("jump_mode", lambda n: n == 4, 12)
+            key(direction, False)
+            key(X, False)
+            key(0x26, False)
+            heights = []
+            while not value("grounded") and len(heights) < 60:
+                heights.append(value("height"))
+                run(1)
+            assert 46 <= len(heights) <= 51 and max(heights) == 206, heights
+            assert (value("runner_x"), value("height")) == (end, 174)
+            run(24)
+
+        for start, hang, lip in [(52, 112, 120), (132, 64, 52), (40, 112, 120)]:
+            if start != 52:
+                approach(start + (4 if lip == 52 else -4))
+            approach(start)
+            key(X, True)
+            key(0x26, True)
+            until("jump_mode", lambda n: n == 2)
+            key(X, False)
+            if start == 52:
+                key(0x26, False)
+                until("climbing", lambda n: n == 1, 90)
+                run(8)
+                capture("grab.png")
+                key(0x26, True)
+            else:
+                until("climbing", bool, 90)
+            assert (value("runner_x"), value("height")) == (hang, 137)
+            until("climbing", lambda n: n == 0)
+            key(0x26, False)
+            assert (value("runner_x"), value("height")) == (lip, 174)
+            run(5)
+        key(0x27, True)
         until("scene", lambda s: s == 12, 250)
         key(0x27, False)
         rooms = "A1 D1 A2 C2 D2 E2 F2 A3 B3 C3 D3 E3 F3 A4 B4 C4 D4 E4 F4 A5 B5 C5 D5 BRIDGE".split()
@@ -428,34 +640,38 @@ def check(sock):
             until("grounded", bool)
             run(10)
             assert any(memory(symbols["active"], 2)), ("no interaction", x, value("height"))
-            key(0x0D, True)
-            until("last_extra", lambda v: v == 4)
-            key(0x0D, False)
+            key(X, True)
+            until("used_action", bool)
+            key(X, False)
             if target:
                 arrive(target)
-            until("last_extra", lambda v: v == 0, 500)
+            until("used_action", lambda v: v == 0, 500)
 
         def fight(slot=0, left=False):
             direction = 0x25 if left else 0x27
             arm(True)
             key(0x28, True)
-            key(0xA5, True)
+            key(X, True)
             key(direction, True)
             until("upper_armor" if slot else "armor", lambda n: n == 0, 480)
             until("plasma_y", lambda n: n == 0)
             key(direction, False)
-            key(0xA5, False)
+            key(X, False)
             key(0x28, False)
             arm(False)
             run(10)
 
-        def drop(x, y):
+        def drop(x, y, steer=None):
             walk(x)
             key(0x28, True)
-            key(0x09, True)
-            until("grounded", lambda v: not v)
-            key(0x09, False)
+            # A held Down can enter and release the hang between emulator samples.
+            until("grounded", lambda n: not n, 12)
+            until("climbing", lambda n: not n)
             key(0x28, False)
+            if steer:
+                key(steer, True)
+                run(6)
+                key(steer, False)
             until("grounded", bool)
             assert value("height") == y, (x, y, value("height"))
 
@@ -473,15 +689,54 @@ def check(sock):
         def acquired(index):
             assert memory(symbols["flag"] + index, 1) == b"\x01", index
 
+        def crouch_unarmed():
+            start = value("runner_x"), value("height")
+            key(0x28, True)
+            run(10)
+            key(X, True)
+            run(35)
+            assert value("grounded") and value("pose") == 6
+            assert (value("runner_x"), value("height")) == start
+            key(X, False)
+            key(0x28, False)
+            run(5)
+
         arrive("D1")
         capture("D1.png")
+        crouch_unarmed()
         key(0x25, True)
         until("scene", lambda s: s == 2)
         key(0x25, False)
         wait_room(2)
         cross("D1")
         assert memory(symbols["armor"], 2) == bytes([2, 2])
-        fight()
+        # D1's upper mutant attacks while the lower one shifts its grip.
+        arm(True)
+        key(0x28, True)
+        seen = [set(), set()]
+        fall = []
+        base = motion["MUTANT_POSES"]
+        for n in range(245):
+            if n == 95:
+                key(X, True)
+            run(1)
+            poses = struct.unpack("<2H", memory(symbols["old_frames"] + 2, 4))
+            if all(frame_id in seen[i] for i, frame_id in enumerate(poses)):
+                continue
+            if check_pixels("D1") is None:
+                continue
+            for i, frame_id in enumerate(poses):
+                seen[i].add(frame_id)
+            if poses[0] >= base + 44 and (not fall or fall[-1][0] != poses[0]):
+                fall.append((poses[0], value("drone_x")))
+        key(X, False)
+        key(0x28, False)
+        arm(False)
+        run(10)
+        assert seen[1] == {112, base, base+4, base+8}, seen
+        assert {base+13, base+25, base+29, base+37} <= seen[0], seen
+        assert fall == [(base+45, 188), (base+48, 192), (base+53, 196), (base+57, 196)], fall
+        assert not value("armor") and value("blast") == 1
         shields = value("health")
         key(0x25, True)
         until("scene", lambda s: s == 2)
@@ -537,6 +792,7 @@ def check(sock):
         assert value("height") == 92
         walk(100)
         run(12)
+        crouch_unarmed()
         capture("D1-middle.png")
         climb_to(132, 174)
         assert value("runner_x") == 152
@@ -565,15 +821,15 @@ def check(sock):
         cross("D2")
         use(52)
         acquired(2)
-        drop(76, 92)
+        drop(88, 92, 0x25)
         fight(left=True)
         fight(1)
         use(84)
         acquired(3)
-        drop(128, 10)
+        drop(160, 10)
         use(128, "D3")
-        drop(100, 92)
-        drop(100, 10)
+        drop(84, 92)
+        drop(124, 10)
         fight()
         cross("E3")
         cross("F3")
@@ -601,7 +857,7 @@ def check(sock):
         acquired(7)
         climb_to(40, 174)
         use(40, "A1")
-        key(0xA5, True)
+        key(X, True)
         key(0x27, True)
         until("sprite_index", lambda frame: 142 <= frame < 166)
         start_x = value("runner_x")
@@ -610,20 +866,20 @@ def check(sock):
         assert 36 <= sprint <= 44, sprint
         print("Running: pixels per 40 frames", sprint)
         key(0x27, False)
-        key(0xA5, False)
+        key(X, False)
         run(8)
         use(40, "A2")
-        drop(128, 92)
-        drop(128, 10)
+        drop(176, 92)
+        drop(32, 10)
         use(128, "A3")
-        drop(124, 10)
+        drop(96, 10)
         use(32)
         assert value("checkpoint")
         # Aim first, then roll across the seam and resume crouched fire.
         walk(224)
         arm(True)
         key(0x28, True)
-        key(0xA5, True)
+        key(X, True)
         until("pose", lambda p: p == 8)
         key(0x27, True)
         until("rolling", bool)
@@ -632,7 +888,7 @@ def check(sock):
         arrive("B3")
         until("pose", lambda p: p == 8)
         assert value("runner_x") == 20 and value("round_y") == 10
-        key(0xA5, False)
+        key(X, False)
         key(0x28, False)
         arm(False)
         walk(156)
@@ -646,7 +902,7 @@ def check(sock):
         climb_to(104, 92)
         cross("C3")
         cross("D3")
-        drop(104, 10)
+        drop(124, 10)
         cross("E3")
         climb_to(116, 92)
         climb_to(116, 174)
@@ -658,7 +914,7 @@ def check(sock):
         use(40)
         use(40)
         cross("F2")
-        drop(40, 92)
+        drop(56, 92, 0x25)
         fight()
         drop(124, 10)
         walk(168)
@@ -671,20 +927,20 @@ def check(sock):
         climb_to(124, 92)
         climb_to(40, 174)
         cross("E2", True)
-        drop(128, 92)
-        drop(128, 10)
+        drop(24, 92, 0x27)
+        drop(24, 10, 0x27)
         use(128, "E3")
-        drop(148, 92)
-        drop(148, 10)
+        drop(104, 92)
+        drop(84, 10)
         cross("D3", True)
         climb_to(120, 92)
         cross("C3", True)
         cross("B3", True)
-        drop(112, 10)
+        drop(84, 10)
         use(36, "B4")
-        drop(80, 92)
+        drop(152, 92, 0x25)
         use(68)
-        drop(104, 10)
+        drop(156, 10)
         fight(left=True)
         fight(1)
         cross("C4")
@@ -710,8 +966,8 @@ def check(sock):
         climb_to(200, 174)
         use(204)
         acquired(14)
-        drop(204, 92)
-        drop(204, 10)
+        drop(180, 92)
+        drop(216, 10)
         cross("E4", True)
         walk(140)
         key(0x28, True)
@@ -719,28 +975,31 @@ def check(sock):
         key(0x28, False)
         climb_to(96, 92)
         cross("C4", True)
-        drop(40, 10)
+        drop(24, 10)
         cross("B4", True)
         climb_to(128, 92)
         climb_to(128, 174)
         cross("A4", True)
         use(164)
         acquired(15)
-        drop(164, 92)
-        fight(left=True)
+        drop(24, 92)
+        fight()
         use(164)
         fight(1, left=True)
         use(72, "A5")
-        drop(80, 92)
+        drop(48, 92)
         use(68)
         acquired(17)
-        drop(88, 10)
+        drop(100, 10)
         cross("B5")
         shields = value("health")
         key(0x27, True)
-        key(0x09, True)
-        until("jump_mode", lambda mode: mode == 2)
-        key(0x09, False)
+        key(X, True)
+        until("walking", lambda n: n == 2)
+        key(0x26, True)
+        until("jump_mode", lambda mode: mode == 4)
+        key(0x26, False)
+        key(X, False)
         key(0x27, False)
         until("grounded", bool)
         assert value("health") == shields and 100 <= value("runner_x") <= 116
@@ -752,9 +1011,12 @@ def check(sock):
         assert not any(memory(symbols["flag"] + i, 1)[0] for i in (11, 13, 14))
         walk(80)
         key(0x27, True)
-        key(0x09, True)
-        until("grounded", lambda n: not n)
-        key(0x09, False)
+        key(X, True)
+        until("walking", lambda n: n == 2)
+        key(0x26, True)
+        until("jump_mode", lambda mode: mode == 4)
+        key(0x26, False)
+        key(X, False)
         until("grounded", bool)
         assert value("runner_x") >= 176 and value("height") == 92
         key(0x27, False)
@@ -775,6 +1037,81 @@ def check(sock):
         assert not value("checkpoint") and not any(memory(symbols["flag"], 19))
         check_room("OPEN")
         check_assets()
+        key(0x27, True)
+        until("runner_x", lambda x: x == 80)
+        key(0x27, False)
+        run(5)
+        for target in (140, 76):
+            key(X, True)
+            run(4)
+            key(0x26, True)
+            until("jump_mode", lambda n: n == 2)
+            until("grounded", bool)
+            key(0x26, False)
+            key(X, False)
+            assert value("height") == 174 and value("runner_x") == target
+            if target == 140:
+                key(0x25, True)
+                until("runner_x", lambda x: x == 136)
+                key(0x25, False)
+                run(5)
+        # The opening cliff is a floor edge, not a horizontal barrier.
+        key(0x27, True)
+        until("runner_x", lambda x: x > 84)
+        key(0x27, False)
+        until("height", lambda y: y == 93)
+        assert value("grounded")
+        for direction, slot in ((0x27, 24), (0x25, 26)):
+            key(0x28, True)
+            key(direction, True)
+            run(12)
+            key(direction, False)
+            assert check_pixels("OPEN") == slot + (value("runner_x") // 4 & 1)
+            key(0x28, False)
+            run(4)
+        arm(True)
+        run(10)
+        key(0x27, True)
+        strides = set()
+        for _ in range(50):
+            run(1)
+            index = check_pixels("OPEN")
+            if index is not None and motion["GUN_WALK"] <= index < motion["DRAW_GUN"]:
+                strides.add((index - motion["GUN_WALK"]) // 4)
+        key(0x27, False)
+        assert strides == set(range(8)), strides
+        arm(False)
+        key(0x25, True)
+        key(X, True)
+        until("grounded", lambda n: not n)
+        until("grounded", bool)
+        key(0x25, False)
+        key(X, False)
+        assert value("scene") == 3 and value("height") == 10, "missed lower branch"
+        run(6)
+        key(0x27, True)
+        until("runner_x", lambda x: x > 140)
+        key(0x27, False)
+        pit_x = value("runner_x")
+        wait_room(0)
+        assert not value("grounded") and value("height") > 174
+        until("grounded", bool)
+        assert value("runner_x") == pit_x and value("height") == 174
+        assert not value("viewed")
+        key(0x25, True)
+        until("height", lambda y: y == 91)
+        for direction, wall in ((0x25, 60), (0x27, 204)):
+            key(direction, True)
+            key(X, True)
+            until("runner_x", lambda x: x == wall)
+            run(32)
+            assert value("grounded") and value("runner_x") == wall and value("height") == 91
+            tap(0x26)
+            until("grounded", bool)
+            assert value("runner_x") == wall and value("height") == 91
+            key(direction, False)
+            key(X, False)
+            run(4)
 
 
 check_running_jump()
